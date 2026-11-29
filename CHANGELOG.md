@@ -7,6 +7,14 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.1.5] - 2026-11-29
+
+### Changed
+
+- Dependencies, the update round of 2026-11-29: anyhow 1.0.105, arrayvec
+  0.7.9, cc 1.12.0, crc32fast 1.5.6, find-msvc-tools 0.1.16, yuv 0.8.21,
+  zerocopy 0.8.66, zlib-rs 0.6.9. No change to what the converter does.
+
 ## [0.1.4] - 2026-11-28
 
 ### Fixed

@@ -68,6 +68,11 @@ curl -sf -A "$UA" "https://crates.io/api/v1/crates/imagoverto/$V" >/dev/null \
   && bad "@veripublica/imagoverto-wasm $V is already on npm" \
   || ok "@veripublica/imagoverto-wasm $V not on npm yet"
 
+# R19: while an update round is open, the lock must hold every target of it
+# (RELEASING §1). With no round open this passes.
+check "Cargo.lock holds the update round's targets (family-deps --check)" \
+  python3 -I ../veripublica/tools/family-deps.py --targets imagoverto --check
+
 # The CLAUDE.md rule, checked rather than remembered.
 LAST=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
 if git log --format='%B' ${LAST:+$LAST..}HEAD | grep -qiE 'claude|anthropic|co-authored-by'; then
