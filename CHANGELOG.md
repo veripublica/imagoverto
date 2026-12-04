@@ -7,6 +7,15 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.1.6] - 2026-12-04
+
+### Changed
+
+- Dependencies, the update round of 2026-12-03: byteorder 1.5.1, garb 0.2.9,
+  generator 0.8.13, linear-srgb 0.6.14, pin-project-lite 0.2.19 (0.2.18 was
+  yanked), zune-core 0.5.4. No change to what the converter does: 121 images
+  in 8 conversions each come out byte for byte as from 0.1.5.
+
 ## [0.1.5] - 2026-11-29
 
 ### Changed

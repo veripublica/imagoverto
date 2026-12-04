@@ -2,7 +2,7 @@
 
 imagoverto converts a still image between WebP, AVIF, JPEG XL, JPEG and PNG.
 
-I wrote it for two opposite needs. Some e-readers can't show WebP, AVIF or JPEG XL, so those images need a way back to JPEG or PNG. [epublift](https://github.com/ePubLift/epublift), another of my tools, will use it to go the other way. Neither direction comes first, and imagoverto itself knows nothing about books.
+I wrote it for two opposite needs. Some e-readers can't show WebP, AVIF or JPEG XL, so those images need a way back to JPEG or PNG. [epublift](https://github.com/ePubLift/epublift), another of my tools, uses it to go the other way. Neither direction comes first, and imagoverto itself knows nothing about books.
 
 The easiest way to use it is [the web page](https://veripublica.github.io/imagoverto/). Your image stays in your browser and nothing is uploaded.
 

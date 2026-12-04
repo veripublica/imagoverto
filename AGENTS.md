@@ -4,7 +4,7 @@
 true at every release. Past changes: `CHANGELOG.md`. API docs:
 <https://docs.rs/imagoverto>.
 
-Figures below name the versions they were measured on. Current version: 0.1.5.
+Figures below name the versions they were measured on. Current version: 0.1.6.
 
 ## Scope
 
@@ -16,7 +16,7 @@ the WebAssembly build; the image never leaves the browser.
 
 Both directions have equal priority: readers that cannot show WebP, AVIF or
 JPEG XL need a way back to JPEG or PNG, and
-[epublift](https://github.com/ePubLift/epublift) will need the way forward.
+[epublift](https://github.com/ePubLift/epublift) uses the way forward.
 imagoverto is an independent product and knows nothing about books.
 
 Input is an image, a target format and an optional quality. Output is the new
@@ -135,7 +135,7 @@ print no envelope. `inspect` also describes an unreadable image in the envelope.
 ```json
 {
   "tool": "imagoverto",
-  "tool_version": "0.1.5",
+  "tool_version": "0.1.6",
   "convention": "0.7",
   "status": "ok",
   "inputs": [{
@@ -270,7 +270,7 @@ Traps found by measurement:
   (imazen/jxl-encoder#77; fixed on main in 0.4.0, unreleased).
 
 Known `cargo audit` warnings, unmaintained and not vulnerabilities: `paste` (via
-zenwebp, rav1d-safe) and `proc-macro-error2` (via zenjxl).
+rav1d-safe, zenjxl) and `proc-macro-error2` (via zenjxl).
 
 ## Limits
 
