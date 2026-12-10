@@ -7,6 +7,16 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.1.7] - 2026-12-10
+
+### Changed
+
+- Dependencies: serde 1.0.230 (1.0.229 was yanked) and serde_json 1.0.157,
+  past RUSTSEC-2026-0649, -0650 and -0659. imagoverto only writes JSON
+  (`--format json`) and never parses it, so the advisories did not reach it.
+  No codec dependency changed.
+- CI runs `cargo audit` directly instead of through `rustsec/audit-check`.
+
 ## [0.1.6] - 2026-12-04
 
 ### Changed

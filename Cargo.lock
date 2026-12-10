@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "imagoverto"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "butteraugli",
  "enough",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "imagoverto-wasm"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "imagoverto",
  "js-sys",

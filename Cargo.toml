@@ -1,6 +1,6 @@
 [package]
 name = "imagoverto"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 # The floor of the imazen codecs (zenwebp, zenjxl, zenravif, zenavif-parse).
 rust-version = "1.95"
