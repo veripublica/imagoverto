@@ -55,18 +55,25 @@ pub fn psnr(a: &image::DynamicImage, b: &image::DynamicImage) -> f64 {
 /// (CMYK); this does. Every block is a zero DC difference and an EOB, one
 /// 1-bit code each.
 pub fn jpeg_8x8(components: u8) -> Vec<u8> {
+    jpeg_8x8_frame(components, 0xC0, 8)
+}
+
+/// [`jpeg_8x8`] with another frame type (the SOF marker's second byte) and
+/// sample precision written in its frame header. Only the header changes:
+/// the scan stays baseline Huffman, so these are for header checks.
+pub fn jpeg_8x8_frame(components: u8, sof: u8, precision: u8) -> Vec<u8> {
     let n = usize::from(components);
     let mut j = vec![0xFF, 0xD8];
     // One quantisation table, all ones.
     j.extend([0xFF, 0xDB, 0x00, 0x43, 0x00]);
     j.extend([1; 64]);
-    // SOF0: 8-bit, 8×8.
+    // SOF (baseline unless asked otherwise), 8×8.
     j.extend([
         0xFF,
-        0xC0,
+        sof,
         0x00,
         (8 + 3 * n) as u8,
-        8,
+        precision,
         0,
         8,
         0,

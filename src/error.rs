@@ -20,7 +20,8 @@ pub enum Error {
     /// it is refused rather than flattened.
     Animated { format: Format },
     /// The file is valid, but imagoverto does not convert this kind of image
-    /// (a CMYK JPEG, a floating-point JPEG XL, AVIF input for now).
+    /// (a CMYK, arithmetic-coded, lossless or 12-bit JPEG, a floating-point
+    /// JPEG XL, an HDR AVIF).
     Unsupported { format: Format, reason: String },
     /// The options cannot be honoured whatever the image: a JPEG target with
     /// no quality (JPEG has no lossless mode), a quality for PNG (PNG has no

@@ -33,11 +33,6 @@ fn unsupported(reason: impl Into<String>) -> Error {
 /// `imir` applied. Returns the pixels and the ICC profile they are in.
 pub(crate) fn decode(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), Error> {
     let parser = AvifParser::from_bytes(bytes).map_err(malformed)?;
-    if parser.clean_aperture().is_some() {
-        return Err(unsupported(
-            "a clean-aperture crop (clap) is not applied yet",
-        ));
-    }
     let (color, frame_color) = decode_item(&parser, false)?;
     let colr = parser.color_info();
     let icc = icc_for(colr)?;
@@ -58,6 +53,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), Er
         let (alpha, alpha_color) = decode_item(&parser, true)?;
         let a = alpha_plane(&alpha, matches!(alpha_color.1, ColorRange::Full), &img)?;
         img = attach_alpha(img, &a, parser.premultiplied_alpha());
+    }
+
+    // MIAF orders the transforms: clean aperture, then rotation, then mirror.
+    if let Some(clap) = parser.clean_aperture() {
+        let (x, y, w, h) = crop_rect(clap, img.width(), img.height())?;
+        img = img.crop_imm(x, y, w, h);
     }
 
     if let Some(r) = parser.rotation() {
@@ -131,6 +132,43 @@ pub(crate) fn grid(parser: &AvifParser<'_>) -> Result<Option<Grid>, Error> {
         width,
         height,
     }))
+}
+
+/// The rectangle a clean aperture (`clap`) keeps of a `width` × `height`
+/// image, as (x, y, width, height). ISO/IEC 14496-12 §12.1.4: the aperture is
+/// centred (width - 1) / 2 + horizOff across and (height - 1) / 2 + vertOff
+/// down. MIAF (ISO/IEC 23000-22 §7.3.6.7) requires it to start and end on
+/// whole samples inside the image; libavif refuses one that does not, and so
+/// does this.
+fn crop_rect(
+    clap: &zenavif_parse::CleanAperture,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u32, u32, u32), Error> {
+    let bad =
+        || unsupported("a clean-aperture crop (clap) that is not on whole pixels inside the image");
+    // n / d as a whole number, if it is one.
+    let whole = |n: i64, d: i64| (d != 0 && n % d == 0).then(|| n / d);
+    let side = |n: u32, d: u32| whole(i64::from(n), i64::from(d)).filter(|&v| v > 0);
+    let (Some(cw), Some(ch)) = (
+        side(clap.width_n, clap.width_d),
+        side(clap.height_n, clap.height_d),
+    ) else {
+        return Err(bad());
+    };
+    // Left edge = (size - 1) / 2 + off_n / off_d - (crop - 1) / 2,
+    // over the common denominator 2 * off_d.
+    let edge = |size: u32, crop: i64, off_n: i32, off_d: u32| -> Option<u32> {
+        let d = i64::from(off_d);
+        let start = whole(
+            (i64::from(size) - 1) * d + 2 * i64::from(off_n) - (crop - 1) * d,
+            2 * d,
+        )?;
+        (start >= 0 && start + crop <= i64::from(size)).then_some(start as u32)
+    };
+    let x = edge(width, cw, clap.horiz_off_n, clap.horiz_off_d).ok_or_else(bad)?;
+    let y = edge(height, ch, clap.vert_off_n, clap.vert_off_d).ok_or_else(bad)?;
+    Ok((x, y, cw as u32, ch as u32))
 }
 
 /// The colour (or alpha) item as one frame of planes, grids stitched.
@@ -804,6 +842,34 @@ mod tests {
     /// A reference AVIF from libavif's `avifenc`, made from `src` with `args`;
     /// `None` when avifenc is not installed.
     fn avifenc(src: &DynamicImage, args: &[&str], name: &str) -> Option<Vec<u8>> {
+        let (ok, bytes, stderr) = run_avifenc(src, args, name)?;
+        assert!(ok, "avifenc {args:?}: {stderr}");
+        Some(bytes)
+    }
+
+    /// [`avifenc`] for an option an older libavif may lack (CI's Ubuntu
+    /// package is older than Homebrew's): `None`, with a note, if it fails.
+    fn avifenc_if_supported(src: &DynamicImage, args: &[&str], name: &str) -> Option<Vec<u8>> {
+        match run_avifenc(src, args, name) {
+            Some((true, bytes, _)) => Some(bytes),
+            Some((false, _, stderr)) => {
+                eprintln!("this avifenc cannot do {args:?}, not checked: {stderr}");
+                None
+            }
+            None => {
+                eprintln!("avifenc not available: libavif reference not checked");
+                None
+            }
+        }
+    }
+
+    /// Run avifenc on `src` saved as PNG: (success, the AVIF, stderr);
+    /// `None` when avifenc is not installed.
+    fn run_avifenc(
+        src: &DynamicImage,
+        args: &[&str],
+        name: &str,
+    ) -> Option<(bool, Vec<u8>, String)> {
         if cfg!(target_family = "wasm") {
             return None; // no processes
         }
@@ -820,12 +886,11 @@ mod tests {
             .arg(&avif)
             .output()
             .ok()?;
-        assert!(
-            out.status.success(),
-            "avifenc {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        Some(std::fs::read(&avif).unwrap())
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        if !out.status.success() {
+            return Some((false, Vec::new(), stderr));
+        }
+        Some((true, std::fs::read(&avif).unwrap(), stderr))
     }
 
     macro_rules! reference {
@@ -950,8 +1015,9 @@ mod tests {
     #[test]
     fn layered_image_shows_its_highest_layer() {
         let src = DynamicImage::ImageRgb8(testimg::gradient_rgb(128, 96));
-        let Some(avif) = avifenc(&src, &["--progressive", "-q", "90", "-s", "8"], "layered") else {
-            eprintln!("avifenc not available: libavif reference not checked");
+        let Some(avif) =
+            avifenc_if_supported(&src, &["--progressive", "-q", "90", "-s", "8"], "layered")
+        else {
             return;
         };
         let Some(theirs) = avifdec(&avif, "layered") else {
@@ -961,6 +1027,74 @@ mod tests {
         let (ours, _) = decode(&avif).unwrap();
         let w = worst(&ours, &theirs);
         assert!(w <= 3, "off by {w} from avifdec");
+    }
+
+    /// The clean-aperture arithmetic, on whole and half offsets.
+    #[test]
+    fn clean_aperture_rectangles() {
+        let clap = |w: u32, h: u32, (hn, hd): (i32, u32), (vn, vd): (i32, u32)| {
+            zenavif_parse::CleanAperture {
+                width_n: w,
+                width_d: 1,
+                height_n: h,
+                height_d: 1,
+                horiz_off_n: hn,
+                horiz_off_d: hd,
+                vert_off_n: vn,
+                vert_off_d: vd,
+            }
+        };
+        // Centred: a 6x4 window of a 10x8 image starts at (2, 2).
+        assert_eq!(
+            crop_rect(&clap(6, 4, (0, 1), (0, 1)), 10, 8).unwrap(),
+            (2, 2, 6, 4)
+        );
+        // Odd from even needs a half-sample offset: 5 of 10, offset -1/2.
+        assert_eq!(
+            crop_rect(&clap(5, 8, (-1, 2), (0, 1)), 10, 8).unwrap(),
+            (2, 0, 5, 8)
+        );
+        // Not on a whole sample, or outside the image: refused.
+        assert!(crop_rect(&clap(5, 8, (0, 1), (0, 1)), 10, 8).is_err());
+        assert!(crop_rect(&clap(6, 4, (3, 1), (0, 1)), 10, 8).is_err());
+        assert!(crop_rect(&clap(12, 4, (0, 1), (0, 1)), 10, 8).is_err());
+        assert!(crop_rect(&clap(6, 4, (0, 0), (0, 1)), 10, 8).is_err());
+    }
+
+    /// avifenc's `--clap` (older than its `--crop`) writes the box libavif
+    /// reads: a 40x30 window at (8, 4) of 64x48 is centred 4 left and 5 up of
+    /// the image's centre. The crop applies before the rotation.
+    #[test]
+    fn libavif_crop_is_applied() {
+        let src = DynamicImage::ImageRgb8(testimg::gradient_rgb(64, 48));
+        let avif = reference!(
+            &src,
+            &["-l", "--clap", "40,1,30,1,-4,1,-5,1", "-s", "8"],
+            "crop"
+        );
+        assert!(
+            AvifParser::from_bytes(&avif)
+                .unwrap()
+                .clean_aperture()
+                .is_some()
+        );
+        let (img, _) = decode(&avif).unwrap();
+        assert_eq!(img, src.crop_imm(8, 4, 40, 30));
+        let avif = reference!(
+            &src,
+            &[
+                "-l",
+                "--clap",
+                "40,1,30,1,-4,1,-5,1",
+                "--irot",
+                "1",
+                "-s",
+                "8",
+            ],
+            "crop-rot"
+        );
+        let (img, _) = decode(&avif).unwrap();
+        assert_eq!(img, src.crop_imm(8, 4, 40, 30).rotate270());
     }
 
     #[test]

@@ -9,7 +9,19 @@ rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
 ## [Unreleased]
 
+### Added
+
+- AVIF clean aperture (`clap`) is applied, before rotation and mirroring.
+  One that is not on whole samples inside the image is refused as
+  `Unsupported`, as libavif refuses it. Of the 322 sample files, 4 that were
+  refused now convert, within 2 of libavif.
+
 ### Fixed
+
+- Arithmetic-coded, lossless, hierarchical and 12-bit JPEG are refused as
+  `Unsupported` ("this JPEG is not converted: …") instead of `Malformed`
+  with the decoder's parse message; `inspect` reports their size, bit depth,
+  profile and quality estimate from the frame header.
 
 - AVIF grid images were refused through `convert`, `inspect` and
   `decode_check` with "EOF": the header facts were read from the grid item,
@@ -26,7 +38,7 @@ rules](https://doc.rust-lang.org/cargo/reference/semver.html).
   operating point or an `lsel` layer, when given, is honoured.
 
 Checked on the 322 AVIF files of the AV1-AVIF and link-u sample sets against
-libavif's avifdec: 285 convert (282 before), and every one avifdec also reads
+libavif's avifdec: 289 convert (282 before), and every one avifdec also reads
 comes out the same size and within 3 of it, except 8-bit limited-range
 monochrome, where avifdec's PNG output leaves the range unexpanded.
 

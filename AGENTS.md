@@ -293,9 +293,15 @@ rav1d-safe, zenjxl) and `proc-macro-error2` (via zenjxl).
   encoding, and the WebP encoder checks it as it works, stopping within about
   0.1 s. A started JPEG XL encode runs to its end. The JPEG and PNG encoders and
   the decoders do not check it.
-- CMYK JPEGs, floating-point JPEG XL and HDR are refused (`Unsupported`).
-  A CMYK (or YCCK) JPEG is recognised by its frame header's four components:
-  `image` 0.25.10 reports it as RGB and converts it without the profile.
+- Refused as `Unsupported`, recognised by the JPEG frame header: CMYK (or
+  YCCK) JPEG, by its four components, because `image` 0.25.10 reports it as
+  RGB and converts it without the profile; arithmetic-coded, lossless and
+  hierarchical JPEG, by the SOF marker, and JPEG over 8 bits a sample, because
+  zune-jpeg reads none of them. `inspect` still reports their header facts.
+- Also `Unsupported`: floating-point JPEG XL, HDR AVIF (PQ or HLG), and an AVIF
+  clean aperture (`clap`) that is not on whole samples inside the image (MIAF
+  requires it; libavif refuses it too). A valid `clap` is applied, before
+  `irot` and `imir`.
 - `inspect` reports AVIF `lossless` as unknown.
 
 ## Measurements

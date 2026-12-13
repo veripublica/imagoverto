@@ -61,6 +61,25 @@ pub fn inspect(bytes: &[u8]) -> Result<Info, Error> {
     let malformed = |reason: String| Error::Malformed { format, reason };
     match format {
         Format::Jpeg => {
+            // A kind `image` cannot open (arithmetic, lossless, 12-bit): the
+            // facts come from the frame header; decoding refuses it later.
+            if let Some(f) = crate::decode::jpeg_frame(bytes)
+                && f.unsupported().is_some()
+                && f.components != 4
+            {
+                return Ok(Info {
+                    format,
+                    width: f.width,
+                    height: f.height,
+                    has_alpha: false,
+                    gray: f.components == 1,
+                    bit_depth: f.precision,
+                    animated: false,
+                    icc_profile: crate::decode::jpeg_has_icc(bytes),
+                    lossless: Some(matches!(f.sof, 0xC3 | 0xC7 | 0xCB | 0xCF)),
+                    jpeg_quality: jpeg_quality::estimate(bytes),
+                });
+            }
             let mut d = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes))
                 .map_err(|e| malformed(e.to_string()))?;
             let (width, height) = d.dimensions();

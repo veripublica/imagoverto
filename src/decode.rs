@@ -104,13 +104,10 @@ fn decode_with_image(format: Format, mut d: impl ImageDecoder) -> Result<Pixels,
 }
 
 fn decode_jpeg(bytes: &[u8]) -> Result<Pixels, Error> {
-    // `image` (0.25.10) reports a CMYK or YCCK JPEG as RGB and has zune-jpeg
-    // turn it into RGB without the profile, so the colours would shift.
-    // Refused rather than converted wrongly; the frame header says so.
-    if jpeg_components(bytes) == Some(4) {
+    if let Some(reason) = jpeg_frame(bytes).and_then(|f| f.unsupported()) {
         return Err(Error::Unsupported {
             format: Format::Jpeg,
-            reason: "CMYK images are not converted".into(),
+            reason: reason.into(),
         });
     }
     let d = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).map_err(|e| {
@@ -122,10 +119,58 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Pixels, Error> {
     decode_with_image(Format::Jpeg, d)
 }
 
-/// The number of components a JPEG's frame header declares: 1 for gray, 3
-/// for YCbCr or RGB, 4 for CMYK or YCCK. `None` when no frame header comes
-/// before the scan.
-fn jpeg_components(bytes: &[u8]) -> Option<u8> {
+/// A JPEG's frame header: the SOF marker's second byte (C0–CF, less C4, C8
+/// and CC), the sample precision, the size and the number of components.
+pub(crate) struct JpegFrame {
+    pub sof: u8,
+    pub precision: u8,
+    pub width: u32,
+    pub height: u32,
+    pub components: u8,
+}
+
+impl JpegFrame {
+    /// Why this JPEG is not converted, if it is not. `image` (0.25.10)
+    /// decodes through zune-jpeg, which reads 8-bit Huffman-coded sequential
+    /// and progressive JPEG only, and reports a CMYK or YCCK JPEG as RGB,
+    /// converting it without the profile, so the colours would shift.
+    pub fn unsupported(&self) -> Option<&'static str> {
+        Some(match self.sof {
+            0xC3 | 0xC7 | 0xCB | 0xCF => "lossless JPEG is not converted",
+            0xC5 | 0xC6 | 0xCD | 0xCE => "hierarchical JPEG is not converted",
+            0xC9..=0xCF => "arithmetic-coded JPEG is not converted",
+            _ if self.precision != 8 => "JPEG with more than 8 bits a sample is not converted",
+            _ if self.components == 4 => "CMYK images are not converted",
+            _ => return None,
+        })
+    }
+}
+
+/// Whether an APP2 `ICC_PROFILE` segment comes before the first scan.
+pub(crate) fn jpeg_has_icc(bytes: &[u8]) -> bool {
+    fn find(bytes: &[u8]) -> Option<bool> {
+        let mut i = 2; // past SOI
+        while let [0xFF, marker, ..] = *bytes.get(i..)? {
+            if marker == 0xFF {
+                i += 1; // fill byte
+                continue;
+            }
+            if marker == 0xDA {
+                return Some(false); // SOS
+            }
+            if marker == 0xE2 && bytes.get(i + 4..i + 16) == Some(b"ICC_PROFILE\0") {
+                return Some(true);
+            }
+            let len = u16::from_be_bytes([*bytes.get(i + 2)?, *bytes.get(i + 3)?]);
+            i += 2 + usize::from(len);
+        }
+        Some(false)
+    }
+    find(bytes).unwrap_or(false)
+}
+
+/// The frame header, or `None` when none comes before the first scan.
+pub(crate) fn jpeg_frame(bytes: &[u8]) -> Option<JpegFrame> {
     let mut i = 2; // past SOI
     while let [0xFF, marker, ..] = *bytes.get(i..)? {
         if marker == 0xFF {
@@ -134,7 +179,14 @@ fn jpeg_components(bytes: &[u8]) -> Option<u8> {
         }
         // SOF0–SOF15, except DHT (C4), JPG (C8) and DAC (CC).
         if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-            return bytes.get(i + 9).copied();
+            let h = bytes.get(i + 4..i + 10)?;
+            return Some(JpegFrame {
+                sof: marker,
+                precision: h[0],
+                height: u32::from(u16::from_be_bytes([h[1], h[2]])),
+                width: u32::from(u16::from_be_bytes([h[3], h[4]])),
+                components: h[5],
+            });
         }
         if marker == 0xDA {
             return None; // SOS
@@ -331,6 +383,33 @@ mod tests {
         .unwrap()
     }
 
+    /// Arithmetic-coded, lossless, hierarchical and 12-bit JPEGs are valid
+    /// files `image` cannot decode: refused as such, not as malformed, and
+    /// `inspect` still reports what the frame header says.
+    #[test]
+    fn jpeg_kinds_zune_cannot_read_are_unsupported() {
+        for (sof, precision, what) in [
+            (0xC9, 8, "arithmetic"),
+            (0xCA, 8, "arithmetic"),
+            (0xC3, 8, "lossless"),
+            (0xC5, 8, "hierarchical"),
+            (0xC1, 12, "more than 8 bits"),
+            (0xC2, 12, "more than 8 bits"),
+        ] {
+            let jpeg = testimg::jpeg_8x8_frame(3, sof, precision);
+            let info = inspect(&jpeg).unwrap_or_else(|e| panic!("{sof:X}: {e}"));
+            assert_eq!((info.width, info.height, info.bit_depth), (8, 8, precision));
+            match decode(&jpeg) {
+                Err(Error::Unsupported { reason, .. }) => {
+                    assert!(reason.contains(what), "{sof:X}: {reason}");
+                }
+                other => panic!("{sof:X}: {:?}", other.map(|_| ())),
+            }
+        }
+        // Extended sequential (SOF1) at 8 bits is ordinary.
+        assert!(decode(&testimg::jpeg_8x8_frame(3, 0xC1, 8)).is_ok());
+    }
+
     #[test]
     fn cmyk_jpeg_is_refused() {
         let cmyk = testimg::jpeg_8x8(4);
@@ -344,10 +423,11 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(jpeg_components(&testimg::jpeg_8x8(3)), Some(3));
+        let components = |b: &[u8]| jpeg_frame(b).map(|f| f.components);
+        assert_eq!(components(&testimg::jpeg_8x8(3)), Some(3));
         assert!(decode(&testimg::jpeg_8x8(3)).is_ok());
-        assert_eq!(jpeg_components(&testimg::jpeg_8x8(1)), Some(1));
-        assert_eq!(jpeg_components(b"\xFF\xD8"), None);
+        assert_eq!(components(&testimg::jpeg_8x8(1)), Some(1));
+        assert!(jpeg_frame(b"\xFF\xD8").is_none());
     }
 
     #[test]
