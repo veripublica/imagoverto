@@ -957,7 +957,10 @@ mod tests {
             dir.join(format!("{name}.png")),
         );
         std::fs::write(&src, avif).unwrap();
+        // Bilinear, as ours: with libyuv present (Ubuntu's libavif),
+        // `automatic` takes libyuv's nearest-sample path instead.
         let out = std::process::Command::new("avifdec")
+            .args(["-u", "bilinear"])
             .arg(&src)
             .arg(&png)
             .output()
