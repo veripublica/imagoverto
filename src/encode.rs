@@ -271,8 +271,8 @@ fn ne_bytes(px: Vec<u16>) -> Vec<u8> {
 }
 
 /// The ravif speed per level. At the same butteraugli distance, speed 4
-/// files are 11-22% smaller than speed 6 for about 1.1-2.9x the time
-/// (more at high quality); speed 8 is about 15% quicker than 6 for 1-2%
+/// files are 8-23% smaller than speed 6 for about 1.2-3.7x the time
+/// (more at high quality); speed 8 is about 12% quicker than 6 for 1-2%
 /// more (60 photos and 60 drawings from Baris's shelf, 2026-12-13).
 fn avif_speed(level: Compression) -> u8 {
     match level {
@@ -288,16 +288,17 @@ const AVIF_FIT_AT: [f32; 6] = [45.0, 55.0, 65.0, 75.0, 85.0, 95.0];
 /// The ravif quality for a WebP-scale quality at a speed: the one whose mean
 /// butteraugli distance (3-norm) matches WebP's, measured at
 /// [`AVIF_FIT_AT`] over 60 photos and 60 drawings from Baris's shelf with
-/// ravif 0.13.0 (2026-12-13; photos match about 3-4 above these points,
-/// drawings 3-8 below), and interpolated linearly between them. Not a
+/// ravif 0.13.0 (2026-12-13; an even spread over the shelf, as for the
+/// other formats; photos match 1-6 below these points, drawings 2-5
+/// above), and interpolated linearly between them. Not a
 /// curve: ravif's own quality-to-quantizer map bends at 82, and a quadratic
 /// missed it by up to 3.6. Clamped to the measured range, as for
 /// [`jxl_distance`].
 fn avif_quality(webp_quality: u8, speed: u8) -> f32 {
     let at: [f32; 6] = match speed {
-        4 => [52.4, 56.1, 59.5, 63.2, 77.3, 84.3],
-        6 => [54.3, 57.7, 61.1, 64.6, 79.0, 84.8],
-        _ => [54.7, 57.8, 61.1, 64.7, 79.5, 84.9],
+        4 => [59.7, 65.1, 71.4, 76.7, 84.4, 91.1],
+        6 => [62.5, 69.1, 75.2, 79.8, 85.7, 91.9],
+        _ => [62.9, 69.6, 75.4, 80.4, 85.9, 92.1],
     };
     let q = f32::from(webp_quality).clamp(AVIF_FIT_AT[0], AVIF_FIT_AT[5]);
     let i = AVIF_FIT_AT[1..].iter().position(|&x| q <= x).unwrap_or(4);
@@ -349,7 +350,7 @@ mod tests {
                 last = v;
             }
         }
-        assert_eq!(avif_quality(75, 4), 63.2);
-        assert!((avif_quality(80, 6) - 71.8).abs() < 1e-4);
+        assert_eq!(avif_quality(75, 4), 76.7);
+        assert!((avif_quality(80, 6) - 82.75).abs() < 1e-4);
     }
 }

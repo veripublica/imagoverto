@@ -248,7 +248,7 @@ new worker when a new option or file ends a running conversion.
 AVIF is written with `ravif` from crates.io, without its `asm` feature (nasm)
 or its `threading` feature (a rayon pool): 8-bit YCbCr 4:4:4, alpha at a
 quality halfway from the colour's to 100, one thread. On 60 photos and 60
-drawings it wrote no broken image, and at equal size its butteraugli distance
+drawings (each book's largest image) it wrote no broken image, and at equal size its butteraugli distance
 is about 5% (photos) and 15% (drawings) above libaom's (avifenc 1.4.2,
 2026-12-13). What it cannot do: lossless (rav1e has no lossless path,
 xiph/rav1e#151), an ICC profile, monochrome, or stopping when cancelled.
@@ -334,12 +334,18 @@ that quality, clamped to the fitted range of 45–95 (`src/encode.rs`).
 
 - JPEG: photos match about 5 below the curve, drawings about 5 above.
 - JPEG XL: the worst point is 0.14 from the curve at effort 5, 0.48 at effort 3.
-- AVIF (ravif 0.13, measured 2026-12-13 on a new sample of the same size):
-  measured at WebP 45, 55, …, 95 per speed and interpolated linearly between
-  those points, because ravif's quality-to-quantizer map bends at 82 and a
-  quadratic missed it by up to 3.6. Photos match about 3–4 above the points,
-  drawings 3–8 below. A lossy AVIF encode takes about 15× WebP's time at
-  `balanced`.
+- AVIF (ravif 0.13, measured 2026-12-13 on a fresh even spread of the same
+  shelf): measured at WebP 45, 55, …, 95 per speed and interpolated linearly
+  between those points, because ravif's quality-to-quantizer map bends at 82
+  and a quadratic missed it by up to 3.6. Photos match 1–6 below the points,
+  drawings 2–5 above. At `balanced` the AVIF is about as large as the WebP
+  of the same quality and takes about 13× its time; `smaller` is 8–30%
+  smaller than WebP from quality 75 up.
+- The sample has to be an even spread over the shelf. A sample of each
+  book's largest image (covers, plates) put WebP 0.25 further from the
+  source at quality 95 and moved the AVIF fit 5–11 quality points down.
+  The JPEG and JPEG XL fits were re-checked on the even spread on
+  2026-12-13 and still hold.
 - WebP method 2 needs no mapping of its own: it fits within 0.5 of the same
   quality.
 - Two 60-image samples of the shelf differ by about 4 AVIF q at q80, so all
@@ -355,7 +361,7 @@ conversion, or the dimensions; each level has its own quality fit.
 | --- | --- | --- | --- |
 | JPEG XL lossy | effort 5 / 5 / 3 | as `balanced` | about 4× quicker; 9–20% larger |
 | JPEG XL lossless | effort 9 / 7 / 7 | about 5% smaller, 6× the time | as `balanced` |
-| AVIF (lossy only) | speed 4 / 6 / 8 | 11–22% smaller, 1.1–2.9× the time | about 15% quicker, 1–2% larger |
+| AVIF (lossy only) | speed 4 / 6 / 8 | 8–23% smaller, 1.2–3.7× the time | about 12% quicker, 1–2% larger |
 | WebP lossy | method 4 / 4 / 2 | as `balanced` | slightly quicker, about 1% larger |
 | WebP lossless | `-z` 9 / 6 / 2 | 2% smaller, 12–23× the time | |
 | PNG | deflate Best / Default / Fast | about 1% smaller, 2–3× slower | far quicker, about 30% larger |
