@@ -23,9 +23,10 @@ pub(crate) enum Mode {
 
 /// Encode `img` to `format`. The caller has already settled what the format
 /// cannot hold: no transparency for JPEG, no 16-bit for a lossless target that
-/// stores 8 bits, no AVIF target. `img` carries no fully-opaque alpha
-/// channel. WebP stops early, with [`Error::Cancelled`], once `cancel` stops
-/// (JPEG XL is handed it too, but jxl-encoder 0.3.4 does not check it yet).
+/// stores 8 bits, no lossless JPEG or AVIF, no ICC profile for AVIF. `img`
+/// carries no fully-opaque alpha channel. WebP stops early, with
+/// [`Error::Cancelled`], once `cancel` stops (JPEG XL is handed it too, but
+/// jxl-encoder 0.3.4 does not check it yet; ravif takes no token).
 pub(crate) fn encode(
     img: &DynamicImage,
     icc: Option<&[u8]>,
@@ -46,7 +47,10 @@ pub(crate) fn encode(
         },
         Format::WebP => encode_webp(img, icc, mode, level, stop),
         Format::Jxl => encode_jxl(img, icc, mode, level, stop),
-        Format::Avif => unreachable!("no AVIF encoder in this release; refused before encoding"),
+        Format::Avif => match mode {
+            Mode::Lossy(q) => encode_avif(img, q, level),
+            Mode::Lossless => unreachable!("ravif has no lossless mode; refused before encoding"),
+        },
     };
     let res = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         Err(Error::Internal {
@@ -264,4 +268,88 @@ fn encode_jxl(
 
 fn ne_bytes(px: Vec<u16>) -> Vec<u8> {
     px.into_iter().flat_map(u16::to_ne_bytes).collect()
+}
+
+/// The ravif speed per level. At the same butteraugli distance, speed 4
+/// files are 11-22% smaller than speed 6 for about 1.1-2.9x the time
+/// (more at high quality); speed 8 is about 15% quicker than 6 for 1-2%
+/// more (60 photos and 60 drawings from Baris's shelf, 2026-12-13).
+fn avif_speed(level: Compression) -> u8 {
+    match level {
+        Compression::Smaller => 4,
+        Compression::Balanced => 6,
+        Compression::Faster => 8,
+    }
+}
+
+/// The WebP qualities the AVIF mapping was measured at.
+const AVIF_FIT_AT: [f32; 6] = [45.0, 55.0, 65.0, 75.0, 85.0, 95.0];
+
+/// The ravif quality for a WebP-scale quality at a speed: the one whose mean
+/// butteraugli distance (3-norm) matches WebP's, measured at
+/// [`AVIF_FIT_AT`] over 60 photos and 60 drawings from Baris's shelf with
+/// ravif 0.13.0 (2026-12-13; photos match about 3-4 above these points,
+/// drawings 3-8 below), and interpolated linearly between them. Not a
+/// curve: ravif's own quality-to-quantizer map bends at 82, and a quadratic
+/// missed it by up to 3.6. Clamped to the measured range, as for
+/// [`jxl_distance`].
+fn avif_quality(webp_quality: u8, speed: u8) -> f32 {
+    let at: [f32; 6] = match speed {
+        4 => [52.4, 56.1, 59.5, 63.2, 77.3, 84.3],
+        6 => [54.3, 57.7, 61.1, 64.6, 79.0, 84.8],
+        _ => [54.7, 57.8, 61.1, 64.7, 79.5, 84.9],
+    };
+    let q = f32::from(webp_quality).clamp(AVIF_FIT_AT[0], AVIF_FIT_AT[5]);
+    let i = AVIF_FIT_AT[1..].iter().position(|&x| q <= x).unwrap_or(4);
+    let (x0, x1) = (AVIF_FIT_AT[i], AVIF_FIT_AT[i + 1]);
+    at[i] + (at[i + 1] - at[i]) * (q - x0) / (x1 - x0)
+}
+
+/// AVIF with ravif (rav1e), lossy, 8-bit YCbCr 4:4:4. Gray goes as RGB:
+/// ravif writes no monochrome AVIF. Alpha is coded at a quality halfway
+/// from the colour's to 100 (as cavif does), with the colour under fully
+/// transparent pixels free to change (`UnassociatedClean`). Encodes on one
+/// thread, and cannot be stopped once started.
+fn encode_avif(img: &DynamicImage, webp_quality: u8, level: Compression) -> Result<Vec<u8>, Error> {
+    use rgb::FromSlice;
+    let speed = avif_speed(level);
+    let quality = avif_quality(webp_quality, speed);
+    let enc = ravif::Encoder::new()
+        .with_quality(quality)
+        .with_alpha_quality(f32::midpoint(quality, 100.0))
+        .with_speed(speed)
+        .with_bit_depth(ravif::BitDepth::Eight)
+        .with_internal_color_model(ravif::ColorModel::YCbCr)
+        .with_alpha_color_mode(ravif::AlphaColorMode::UnassociatedClean);
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let res = if img.color().has_alpha() {
+        let px = img.to_rgba8();
+        enc.encode_rgba(imgref::Img::new(px.as_raw().as_rgba(), w, h))
+    } else {
+        let px = img.to_rgb8();
+        enc.encode_rgb(imgref::Img::new(px.as_raw().as_rgb(), w, h))
+    };
+    res.map(|e| e.avif_file)
+        .map_err(|e| failed(Format::Avif)(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avif_quality_follows_the_measured_points() {
+        for speed in [4, 6, 8] {
+            assert_eq!(avif_quality(45, speed), avif_quality(1, speed));
+            assert_eq!(avif_quality(95, speed), avif_quality(100, speed));
+            let mut last = 0.0;
+            for q in 45..=95 {
+                let v = avif_quality(q, speed);
+                assert!(v >= last, "speed {speed} q {q}");
+                last = v;
+            }
+        }
+        assert_eq!(avif_quality(75, 4), 63.2);
+        assert!((avif_quality(80, 6) - 71.8).abs() < 1e-4);
+    }
 }

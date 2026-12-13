@@ -11,6 +11,16 @@ rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
 ### Added
 
+- **AVIF output.** `--image-format avif` (library: `Format::Avif`) writes
+  AVIF with `ravif` 0.13 on rav1e, from crates.io. Lossy only: rav1e has no
+  lossless mode, so an AVIF target needs a quality, as JPEG does. ravif
+  writes no ICC profile, so a source with a profile other than sRGB is
+  converted to sRGB first and reported with the new finding `IMG-010`
+  (`convert.converted_to_srgb`, warning; `Finding::ConvertedToSrgb`). An
+  AVIF encode cannot be cancelled once started. Measured on 60 photos and
+  60 drawings: no broken image; at equal size, about 5% (photos) and 15%
+  (drawings) further from the source than libaom.
+
 - AVIF clean aperture (`clap`) is applied, before rotation and mirroring.
   One that is not on whole samples inside the image is refused as
   `Unsupported`, as libavif refuses it. Of the 322 sample files, 4 that were

@@ -2,17 +2,17 @@
 name = "imagoverto"
 version = "0.1.7"
 edition = "2024"
-# The floor of the imazen codecs (zenwebp, zenjxl, zenravif, zenavif-parse).
+# The family floor (R19); every codec here needs less (ravif 1.85).
 rust-version = "1.95"
-description = "Converts still images to WebP, JPEG XL, JPEG and PNG, and reads AVIF, in pure Rust."
+description = "Converts still images between WebP, AVIF, JPEG XL, JPEG and PNG, in pure Rust."
 license = "AGPL-3.0-only"
 repository = "https://github.com/veripublica/imagoverto"
 readme = "README.md"
 keywords = ["image", "webp", "avif", "jpeg-xl", "converter"]
 categories = ["multimedia::images", "command-line-utilities"]
 # Released early to hold the name on crates.io and npm (Baris, 2026-10-31);
-# 0.x, and AVIF output waits for zenravif 0.2.0. Only what builds the crate
-# and its public documents goes into the package.
+# 0.x. Only what builds the crate and its public documents goes into the
+# package.
 include = ["/src", "/build.rs", "/Cargo.toml", "/LICENSE", "/LICENSING.md", "/README.md", "/AGENTS.md", "/CHANGELOG.md"]
 
 # The WASM/JS boundary lives in a separate workspace member, so its
@@ -51,6 +51,17 @@ jxl-encoder = { version = "0.3.4", default-features = false, features = ["jpeg-r
 # 0/480 frames differ, 0/9 hangs, 2026-10-29). Baris's decision, 2026-10-29.
 zenavif-parse = "0.6.2"
 rav1d-safe = "0.6.0"
+# AVIF encode (Baris, 2026-12-13): ravif on rav1e, from crates.io, while
+# zenravif 0.2.0 is not. No default features: `asm` needs nasm (the family
+# builds with no C toolchain) and `threading` brings rayon threads into a
+# library that runs one conversion per call. rav1e has no lossless mode, so
+# AVIF output is lossy only; ravif writes no ICC profile, so the pixels go
+# to sRGB first. Measured on the shelf: 0/120 broken, about 5% (photos) and
+# 15% (drawings) behind libaom at equal size (scratchpad/ravif, 2026-12-13).
+ravif = { version = "0.13.0", default-features = false }
+# The pixel-buffer types ravif takes.
+imgref = "1.12.0"
+rgb = "0.8.52"
 # Cancellation: the trait the codecs check (`Cancel` implements it).
 enough = "0.4.5"
 # ICC profiles for AVIF images described by CICP (Display P3, BT.2020);
@@ -62,19 +73,17 @@ zenpixels = "0.2.16"
 [dev-dependencies]
 # The calibration tool (examples/calibrate.rs) only; never shipped.
 butteraugli = "0.9.3"
-# The pixel-buffer types zenravif and butteraugli take.
-imgref = "1.12.0"
-rgb = "0.8.52"
-# AVIF encode, for the AVIF decoder's tests only: this release writes no
-# AVIF. zenravif 0.1.3 on crates.io writes visibly corrupt lossy AVIF on some
-# real images (9/120 shelf images), its lossless mode is lossy, and its
-# premultiplied alpha is broken; main (0.2.0 on zenrav1e 0.2.0) fixes all
-# three (0/120), but is on git only, and crates.io refuses a crate with a git
-# dependency. A dev-dependency without a version is dropped from the
-# published crate. AVIF output returns, as a normal dependency, when 0.2.0 is
-# on crates.io (Baris, 2026-10-31). No default features: `asm` needs nasm,
-# and the family builds with no C toolchain. `imazen` carries
-# `with_lossless`. Update the rev only deliberately.
+# AVIF encode for the AVIF decoder's tests only: lossless AVIF and the
+# encoder options those tests need, which ravif lacks. zenravif 0.1.3 on
+# crates.io writes visibly corrupt lossy AVIF on some real images (9/120
+# shelf images), its lossless mode is lossy, and its premultiplied alpha is
+# broken; main (0.2.0 on zenrav1e 0.2.0) fixes all three (0/120), but is on
+# git only, and crates.io refuses a crate with a git dependency. A
+# dev-dependency without a version is dropped from the published crate.
+# When 0.2.0 is on crates.io, it can replace ravif as the AVIF encoder, for
+# lossless AVIF and ICC profiles (Baris, 2026-12-13: keep following zen*).
+# No default features: `asm` needs nasm. `imazen` carries `with_lossless`.
+# Update the rev only deliberately.
 zenravif = { git = "https://github.com/imazen/cavif-rs", rev = "52bb0243a418989393c884ab0d1226c356cb2272", default-features = false, features = ["imazen"] }
 
 # zenravif main asks for zenavif-serialize 0.2.0, which is on git only. Only

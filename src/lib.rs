@@ -1,6 +1,5 @@
-//! Converts still images between WebP, AVIF, JPEG XL, JPEG and PNG. This
-//! release reads all five and writes all but AVIF: AVIF output returns when
-//! its encoder, zenravif 0.2, is published on crates.io.
+//! Converts still images between WebP, AVIF, JPEG XL, JPEG and PNG: reads
+//! all five and writes all five. AVIF is written lossily only, in sRGB.
 //!
 //! [`convert`] turns one image into another; [`inspect`] reads what a file's
 //! header says.

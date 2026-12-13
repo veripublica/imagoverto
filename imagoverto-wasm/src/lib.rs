@@ -25,14 +25,14 @@ use wasm_bindgen::prelude::*;
 // dead-code pass sees neither use on wasm32.
 #[allow(dead_code)]
 const TS_TYPES: &str = r##"
-/** A format imagoverto reads. `"avif"` is read but not written in this release. */
+/** A format imagoverto reads and writes. */
 export type FormatName = "webp" | "avif" | "jxl" | "jpeg" | "png";
 
 /** How to convert: the CLI's options, by the same names. */
 export interface ConvertOptions {
-  /** The format to encode to (the CLI's --image-format). `"avif"` throws InvalidOptions in this release. */
+  /** The format to encode to (the CLI's --image-format). */
   format: FormatName;
-  /** 1–100, one scale across formats (WebP's). Always lossy; leave it out for a lossless conversion, which JPEG cannot do. */
+  /** 1–100, one scale across formats (WebP's). Always lossy; leave it out for a lossless conversion, which JPEG and AVIF cannot do. */
   quality?: number;
   /** Encoding time against file size. Never changes what the image looks like. Default "balanced". */
   compression?: "smaller" | "balanced" | "faster";
@@ -63,7 +63,7 @@ export interface Info {
 
 /** Something the conversion did that the caller should know about. */
 export interface Finding {
-  /** "IMG-001" … "IMG-009", as the CLI's --format json carries them. */
+  /** "IMG-001" … "IMG-010", as the CLI's --format json carries them. */
   code: string;
   rule: string;
   severity: "info" | "warning";
@@ -185,10 +185,10 @@ fn parse_options(raw: &Raw) -> Result<Options, Error> {
     let name = raw
         .format
         .as_deref()
-        .ok_or_else(|| invalid("format is required: webp, jxl, jpeg or png".into()))?;
+        .ok_or_else(|| invalid("format is required: webp, avif, jxl, jpeg or png".into()))?;
     let format = Format::from_name(name).ok_or_else(|| {
         invalid(format!(
-            "invalid format '{name}'; supported values: webp, jxl, jpeg, png"
+            "invalid format '{name}'; supported values: webp, avif, jxl, jpeg, png"
         ))
     })?;
     let mut opts = Options::new(format);
@@ -364,8 +364,8 @@ mod tests {
             })
             .contains("required")
         );
-        assert!(refused(&raw("gif")).contains("webp, jxl, jpeg, png"));
-        assert!(refused(&raw("avif")).contains("AVIF output"));
+        assert!(refused(&raw("gif")).contains("webp, avif, jxl, jpeg, png"));
+        assert!(refused(&raw("avif")).contains("give a quality"));
         assert!(refused(&raw("jpeg")).contains("JPEG has no lossless mode"));
         for q in [0.0, 101.0, 80.5, f64::NAN] {
             let r = Raw {

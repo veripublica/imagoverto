@@ -77,9 +77,8 @@ impl Options {
     }
 
     /// Whether these options can be honoured for some image, checked without
-    /// one: fails with [`Error::InvalidOptions`] for an AVIF target (not
-    /// written in this release), a JPEG target without a quality, PNG with
-    /// one, or a quality outside 1–100.
+    /// one: fails with [`Error::InvalidOptions`] for a JPEG or AVIF target
+    /// without a quality, PNG with one, or a quality outside 1–100.
     pub fn check(&self) -> Result<(), Error> {
         check_options(self).map(|_| ())
     }
@@ -153,14 +152,19 @@ pub enum Finding {
     /// equivalent profile can be made, so it was not written. A
     /// colour-managed viewer may now show the colours differently.
     ProfileDropped,
+    /// The output format is written here without an ICC profile (AVIF), so
+    /// the pixels were converted from the input's profile to sRGB. Colours
+    /// outside sRGB were clipped.
+    ConvertedToSrgb,
 }
 
 impl Finding {
     pub fn severity(self) -> Severity {
         match self {
-            Finding::LosslessToLossy | Finding::JpegNotKept | Finding::ProfileDropped => {
-                Severity::Warning
-            }
+            Finding::LosslessToLossy
+            | Finding::JpegNotKept
+            | Finding::ProfileDropped
+            | Finding::ConvertedToSrgb => Severity::Warning,
             _ => Severity::Info,
         }
     }
@@ -178,6 +182,7 @@ impl Finding {
             Finding::JpegNotKept => "IMG-007",
             Finding::SrgbProfileDropped => "IMG-008",
             Finding::ProfileDropped => "IMG-009",
+            Finding::ConvertedToSrgb => "IMG-010",
         }
     }
 
@@ -193,6 +198,7 @@ impl Finding {
             Finding::JpegNotKept => "convert.jpeg_not_kept",
             Finding::SrgbProfileDropped => "convert.srgb_profile_dropped",
             Finding::ProfileDropped => "convert.profile_dropped",
+            Finding::ConvertedToSrgb => "convert.converted_to_srgb",
         }
     }
 
@@ -215,6 +221,9 @@ impl Finding {
             }
             Finding::ProfileDropped => {
                 "the ICC profile does not describe the written pixels' colour space, so it was not written"
+            }
+            Finding::ConvertedToSrgb => {
+                "the format is written without an ICC profile, so the colours were converted to sRGB"
             }
         }
     }
@@ -354,8 +363,9 @@ pub fn convert(input: &[u8], options: &Options) -> Result<Conversion, Error> {
             Some(p)
         }
         Some(p) => {
-            // WebP stores gray as RGB.
-            let gray_out = !img.color().has_color() && target != Format::WebP;
+            // WebP and AVIF (as written here) store gray as RGB.
+            let gray_out =
+                !img.color().has_color() && !matches!(target, Format::WebP | Format::Avif);
             match icc::fit(&p, gray_out) {
                 Fit::Keep => Some(p),
                 Fit::Replace(rgb) => Some(rgb),
@@ -366,6 +376,21 @@ pub fn convert(input: &[u8], options: &Options) -> Result<Conversion, Error> {
             }
         }
         None => None,
+    };
+    // ravif writes no ICC profile: render the pixels into sRGB, which a file
+    // without one means.
+    let icc = match icc {
+        Some(p) if target == Format::Avif => {
+            match icc::to_srgb(&img, &p) {
+                Some(converted) => {
+                    img = converted;
+                    findings.push(Finding::ConvertedToSrgb);
+                }
+                None => findings.push(Finding::ProfileDropped),
+            }
+            None
+        }
+        icc => icc,
     };
 
     let mode = match quality {
@@ -407,9 +432,9 @@ fn check_options(options: &Options) -> Result<Quality, Error> {
         })
     };
     match (options.format, options.quality) {
-        (Format::Avif, _) => invalid(
-            "AVIF output is not available in this release, because its encoder \
-             (zenravif 0.2) is not on crates.io yet; AVIF input is read",
+        (Format::Avif, None) => invalid(
+            "AVIF is written lossily only (its encoder, ravif, has no lossless mode); \
+             give a quality (1-100) to convert to AVIF",
         ),
         (Format::Jpeg, None) => {
             invalid("JPEG has no lossless mode; give a quality (1-100) to convert to JPEG")
@@ -581,19 +606,98 @@ mod tests {
         dir.join(name)
     }
 
-    /// AVIF is read but not written in this release, whatever the image.
+    /// AVIF is written lossily only (rav1e has no lossless mode): colour,
+    /// transparency and gray come back close, read by our decoder and, when
+    /// installed, by libavif's avifdec, which must agree with it.
     #[test]
-    fn avif_output_is_refused() {
-        for opts in [
-            Options::new(Format::Avif),
-            Options::new(Format::Avif).with_quality(80),
-        ] {
-            assert!(matches!(opts.check(), Err(Error::InvalidOptions { .. })));
-            assert!(matches!(
-                convert(&png(&rgb()), &opts),
-                Err(Error::InvalidOptions { .. })
-            ));
+    fn avif_is_written_lossily() {
+        let lossless = Options::new(Format::Avif);
+        assert!(matches!(
+            lossless.check(),
+            Err(Error::InvalidOptions { .. })
+        ));
+        let gray = DynamicImage::ImageLuma8(rgb().to_luma8());
+        for (i, src) in [rgb(), rgba(), gray].into_iter().enumerate() {
+            let c = convert(&png(&src), &Options::new(Format::Avif).with_quality(90)).unwrap();
+            assert_eq!((c.format, c.quality), (Format::Avif, Quality::Lossy(90)));
+            assert_eq!(c.findings, [Finding::LosslessToLossy, Finding::LossyEncode]);
+            assert_eq!(Format::sniff(&c.bytes), Some(Format::Avif));
+            let back = pixels(&c.bytes);
+            assert_eq!(back.color().has_alpha(), src.color().has_alpha());
+            let db = testimg::psnr(&src, &back);
+            assert!(db > 35.0, "{:?}: {db:.1} dB", src.color());
+            if src.color().has_alpha() {
+                // Alpha is lossy too: the transparent and opaque columns
+                // come back within a few steps (opaque 255 as 254).
+                let (a, b) = (src.to_rgba8(), back.to_rgba8());
+                for y in 0..a.height() {
+                    for x in [0, a.width() - 1] {
+                        let (sa, ba) = (a.get_pixel(x, y)[3], b.get_pixel(x, y)[3]);
+                        assert!(sa.abs_diff(ba) <= 4, "({x},{y}): {sa} -> {ba}");
+                    }
+                }
+            }
+            if cfg!(target_family = "wasm") {
+                continue; // no processes, no temp dir
+            }
+            let (avif, out) = (
+                tmp(&format!("lossy{i}.avif")),
+                tmp(&format!("lossy{i}.png")),
+            );
+            std::fs::write(&avif, &c.bytes).unwrap();
+            match run("avifdec", &[&avif, &out]) {
+                Some(()) => {
+                    let theirs = pixels(&std::fs::read(&out).unwrap()).to_rgba8();
+                    let ours = back.to_rgba8();
+                    let worst = theirs
+                        .as_raw()
+                        .iter()
+                        .zip(ours.as_raw())
+                        .map(|(a, b)| a.abs_diff(*b))
+                        .max();
+                    assert!(worst <= Some(2), "avifdec differs by {worst:?}");
+                }
+                None => eprintln!("avifdec not available: AVIF output not cross-checked"),
+            }
         }
+    }
+
+    /// ravif writes no ICC profile, so AVIF gets the pixels in sRGB, said so.
+    #[test]
+    fn avif_gets_srgb_pixels() {
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        // A P3 colour inside sRGB's gamut has other sRGB values: they must
+        // change, not pass through.
+        let red = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            16,
+            16,
+            image::Rgb([200, 120, 60]),
+        ));
+        let opts = Options::new(Format::Avif).with_quality(95);
+        let c = convert(&png_with_icc(&red, &p3), &opts).unwrap();
+        assert!(c.findings.contains(&Finding::ConvertedToSrgb));
+        let out = decode(&c.bytes).unwrap();
+        assert!(out.icc.is_none());
+        let want = crate::icc::to_srgb(&red, &p3).unwrap().to_rgb8();
+        assert_ne!(want.get_pixel(0, 0).0, [200, 120, 60]);
+        let got = out.image.to_rgb8();
+        let diff = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+        assert!(diff(got.get_pixel(8, 8).0, want.get_pixel(8, 8).0) <= 4);
+        // A gray profile over gray pixels converts too; alpha is kept.
+        let gray_icc = moxcms::ColorProfile::new_gray_with_gamma(2.2)
+            .encode()
+            .unwrap();
+        let ga = DynamicImage::ImageLumaA8(rgba().to_luma_alpha8());
+        let c = convert(&png_with_icc(&ga, &gray_icc), &opts).unwrap();
+        assert!(c.findings.contains(&Finding::ConvertedToSrgb));
+        let out = decode(&c.bytes).unwrap();
+        assert!(out.icc.is_none() && out.image.color().has_alpha());
+        // A profile for no pixels written (CMYK) is dropped, as for any target.
+        let mut cmyk = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        cmyk[16..20].copy_from_slice(b"CMYK");
+        let c = convert(&png_with_icc(&rgb(), &cmyk), &opts).unwrap();
+        assert!(c.findings.contains(&Finding::ProfileDropped));
+        assert!(!c.findings.contains(&Finding::ConvertedToSrgb));
     }
 
     #[test]
@@ -613,6 +717,7 @@ mod tests {
         let input = png(&rgb());
         for opts in [
             Options::new(Format::Jpeg),
+            Options::new(Format::Avif),
             Options::new(Format::Png).with_quality(80),
             Options::new(Format::WebP).with_quality(0),
             Options::new(Format::WebP).with_quality(101),
@@ -677,8 +782,10 @@ mod tests {
                 target: Format::WebP
             })
         );
-        let c = convert(&input, &Options::new(Format::WebP).with_quality(90)).unwrap();
-        assert!(c.findings.contains(&Finding::BitDepthReduced));
+        for target in [Format::WebP, Format::Avif] {
+            let c = convert(&input, &Options::new(target).with_quality(90)).unwrap();
+            assert!(c.findings.contains(&Finding::BitDepthReduced), "{target}");
+        }
         // 8-bit values widened to 16 bits lose nothing going back.
         let widened = DynamicImage::ImageRgb16(rgb().to_rgb16());
         let c = convert(&png(&widened), &Options::new(Format::WebP)).unwrap();
@@ -693,7 +800,7 @@ mod tests {
         let gray = DynamicImage::ImageLuma8(rgb().to_luma8());
         let gray_alpha = DynamicImage::ImageLumaA8(rgba().to_luma_alpha8());
         for src in [gray, gray_alpha] {
-            for target in [Format::WebP, Format::Jxl, Format::Jpeg] {
+            for target in [Format::WebP, Format::Avif, Format::Jxl, Format::Jpeg] {
                 let opts = Options::new(target)
                     .with_quality(90)
                     .with_background([255; 3]);
@@ -763,6 +870,7 @@ mod tests {
             (Format::Jxl, None),
             (Format::WebP, Some(80)),
             (Format::Jpeg, Some(80)),
+            (Format::Avif, Some(80)),
         ] {
             let mut o = Options::new(target);
             o.quality = quality;
@@ -781,6 +889,7 @@ mod tests {
                 c.findings.contains(&Finding::SrgbProfileDropped),
                 "{target}"
             );
+            assert!(!c.findings.contains(&Finding::ConvertedToSrgb), "{target}");
             if quality.is_none() {
                 assert_eq!(pixels(&c.bytes), pixels(&input), "{target}");
             }
@@ -907,7 +1016,13 @@ mod tests {
         let input = png(&rgb());
         let cancel = Cancel::new();
         cancel.cancel();
-        for format in [Format::WebP, Format::Jxl, Format::Jpeg, Format::Png] {
+        for format in [
+            Format::WebP,
+            Format::Avif,
+            Format::Jxl,
+            Format::Jpeg,
+            Format::Png,
+        ] {
             let opts = Options::new(format).with_cancel(cancel.clone());
             let opts = match format {
                 Format::Png => opts,
@@ -927,7 +1042,8 @@ mod tests {
     /// checks around it: a token stopped before the encode makes it give up
     /// at its first check. (How soon it stops once under way is measured,
     /// not tested: it depends on the machine.) jxl-encoder
-    /// 0.3.4 takes a token but never checks it.
+    /// 0.3.4 takes a token but never checks it; ravif takes none, so AVIF
+    /// stops only at imagoverto's checks before and after the encode.
     #[test]
     fn the_encoders_check_the_token() {
         let img = DynamicImage::ImageRgb8(testimg::gradient_rgb(256, 256));
@@ -972,7 +1088,7 @@ mod tests {
     fn every_level_keeps_the_quality() {
         let img = DynamicImage::ImageRgb8(testimg::gradient_rgb(64, 48));
         let input = png(&img);
-        for format in [Format::WebP, Format::Jxl, Format::Jpeg] {
+        for format in [Format::WebP, Format::Avif, Format::Jxl, Format::Jpeg] {
             for level in LEVELS {
                 let opts = Options::new(format)
                     .with_quality(90)

@@ -21,7 +21,6 @@ use serde::Serialize;
 
 const HELP: &str = "\
 imagoverto — convert still images between WebP, AVIF, JPEG XL, JPEG and PNG
-(this release reads AVIF but does not write it)
 
 USAGE:
     imagoverto [convert] -i <PATH> --image-format <FORMAT> [OPTIONS]
@@ -58,15 +57,14 @@ OPTIONS:
                             would not change.
     -f, --force             Permit replacing existing output files. Never lifts
                             the output-equals-input refusal.
-        --image-format <webp|jxl|jpeg|png>
-                            The format to encode to. Required. avif is refused
-                            in this release: its encoder is not published
-                            yet.
+        --image-format <webp|avif|jxl|jpeg|png>
+                            The format to encode to. Required.
         --quality <1-100>   Encode lossily at this quality, on one scale across
                             formats. Without it the conversion is lossless:
                             WebP, JPEG XL and PNG in their lossless
                             modes, and JPEG to JPEG XL keeps the original JPEG
-                            inside. JPEG needs a quality; PNG takes none.
+                            inside. JPEG and AVIF need a quality (AVIF is
+                            written lossily only, in sRGB); PNG takes none.
         --image-compression <smaller|balanced|faster>
                             Encoding time against file size: smaller files
                             take longer, faster encodes give larger files.
@@ -88,6 +86,7 @@ EXAMPLES:
     imagoverto -i cover.webp --image-format jpeg --quality 85
     imagoverto -i logo.png --image-format jpeg --quality 90 --background white
     imagoverto -i photo.jpg --image-format jxl    # lossless, JPEG kept inside
+    imagoverto -i photo.jpg --image-format avif --quality 80
     imagoverto -i photo.jpg --image-format jpeg --quality 70 -o small.jpg
 
 The original is never modified, and an existing output file is never silently
@@ -96,8 +95,8 @@ the sizes and leaves the choice to you. Animated images are not converted.
 
 EXIT CODES:
     0   the image was converted and written.
-    2   imagoverto could not convert: a usage error (including a JPEG target
-        without --quality, or PNG with one), an image it cannot read or
+    2   imagoverto could not convert: a usage error (including a JPEG or AVIF
+        target without --quality, or PNG with one), an image it cannot read or
         convert (not one of the five formats, animated, transparent to JPEG
         without --background, 16 bits to an 8-bit format losslessly, CMYK,
         HDR), an output path that is the input, an existing output file
@@ -351,7 +350,7 @@ fn parse(args: &[String]) -> Cli {
             None => {
                 fail!(
                     "invalid value '{name}' for --image-format; supported values: \
-                     webp, jxl, jpeg, png"
+                     webp, avif, jxl, jpeg, png"
                 );
                 None
             }
@@ -1031,7 +1030,9 @@ mod tests {
             usage(&["-i", "a", "--format", "x", "--format", "json"]).contains("more than once")
         );
         assert!(usage(&["-i", "a", "--format", "xml"]).contains("supported values: human, json"));
-        assert!(usage(&["-i", "a", "--image-format", "gif"]).contains("webp, jxl, jpeg, png"));
+        assert!(
+            usage(&["-i", "a", "--image-format", "gif"]).contains("webp, avif, jxl, jpeg, png")
+        );
         assert!(
             usage(&["-i", "a", "--image-format", "png", "--quality", "0"]).contains("1 to 100")
         );
@@ -1053,7 +1054,7 @@ mod tests {
             usage(&["inspect", "-i", "a", "--image-compression", "faster"]).contains("for convert")
         );
         assert_eq!(usage(&["-i", "a"]), "missing required --image-format");
-        assert!(usage(&["-i", "a", "--image-format", "avif"]).contains("AVIF output"));
+        assert!(usage(&["-i", "a", "--image-format", "avif"]).contains("give a quality"));
         // Option-level refusals, before any file is read.
         assert!(
             usage(&["-i", "a", "--image-format", "jpeg"]).contains("JPEG has no lossless mode")

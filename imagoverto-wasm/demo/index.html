@@ -4,7 +4,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>imagoverto — convert images to WebP, JPEG XL, JPEG or PNG, in your browser</title>
+    <title>imagoverto — convert images to WebP, AVIF, JPEG XL, JPEG or PNG, in your browser</title>
     <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./demo.css" />
     <script>
@@ -56,16 +56,16 @@
           })();
         </script>
       </div>
-      <p class="sub">Converts a still image to WebP, JPEG XL, JPEG or PNG, in pure Rust, entirely in your browser — no upload, no server. Your file never leaves this page.</p>
+      <p class="sub">Converts a still image to WebP, AVIF, JPEG XL, JPEG or PNG, in pure Rust, entirely in your browser — no upload, no server. Your file never leaves this page.</p>
 
       <div class="viewopts">
         <label for="format">Format</label>
         <select id="format">
           <option value="webp">WebP</option>
+          <option value="avif">AVIF</option>
           <option value="jxl">JPEG XL</option>
           <option value="jpeg">JPEG</option>
           <option value="png">PNG</option>
-          <option value="avif" disabled>AVIF (read only, for now)</option>
         </select>
         <label for="quality">Quality</label>
         <select id="quality">
@@ -254,7 +254,9 @@
         $("hint").textContent =
           format === "png" ? "PNG is always lossless." :
           format === "jpeg" && !quality ? "JPEG has no lossless mode: choose a quality." :
+          format === "avif" && !quality ? "AVIF is written lossily only: choose a quality." :
           !quality ? "Lossless: the new file decodes to exactly the same pixels. From a JPEG to JPEG XL, the original JPEG is kept inside." :
+          format === "avif" ? "Quality is one scale across formats, calibrated against WebP. AVIF is written in sRGB." :
           "Quality is one scale across formats, calibrated against WebP.";
       }
 
@@ -311,9 +313,9 @@
         if (!file || !worker) return;
         hint();
         const opts = options();
-        if (opts.format === "jpeg" && !opts.quality) {
+        if ((opts.format === "jpeg" || opts.format === "avif") && !opts.quality) {
           resultEl.hidden = true;
-          statusEl.textContent = "Choose a quality to convert to JPEG.";
+          statusEl.textContent = "Choose a quality to convert to " + names[opts.format] + ".";
           return;
         }
         if (opts.format === "png") delete opts.quality;

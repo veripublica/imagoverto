@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 /// [`Error::Cancelled`](crate::Error) soon and frees its thread. The JPEG XL encoder (jxl-encoder 0.3.4) takes the token
 /// but never checks it, so a JPEG XL encode that has started runs to the
 /// end; [`Options::max_pixels`](crate::Options) bounds how long that is. The
-/// JPEG and PNG encoders and the decoders do not check it either; they are
-/// fast next to WebP and JPEG XL.
+/// AVIF encoder (ravif) takes no token at all, so the same holds for AVIF.
+/// The JPEG and PNG encoders and the decoders do not check it either; they
+/// are fast next to WebP, AVIF and JPEG XL.
 ///
 /// Clones share one flag: cancelling any of them cancels all.
 #[derive(Debug, Clone, Default)]

@@ -20,9 +20,7 @@ use std::time::Instant;
 
 use imagoverto::{Format, Options, convert, inspect};
 
-// AVIF output returns with zenravif 0.2.0 (the AVIF column of the
-// 2026-10-30 measurement used zenravif main at speed 4).
-const FORMATS: [Format; 3] = [Format::WebP, Format::Jpeg, Format::Jxl];
+const FORMATS: [Format; 4] = [Format::WebP, Format::Jpeg, Format::Avif, Format::Jxl];
 
 struct Book {
     name: String,

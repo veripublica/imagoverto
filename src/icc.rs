@@ -102,6 +102,45 @@ pub(crate) fn fit(icc: &[u8], gray_pixels: bool) -> Fit {
     }
 }
 
+/// `img`, 8-bit RGB or RGBA under the RGB profile `icc`, rendered into sRGB
+/// (perceptual intent; alpha unchanged), for a format imagoverto writes
+/// without a profile (AVIF). Colours outside sRGB are clipped. `None` when
+/// the profile cannot be read or no transform can be built from it.
+pub(crate) fn to_srgb(img: &image::DynamicImage, icc: &[u8]) -> Option<image::DynamicImage> {
+    use moxcms::{Layout, TransformOptions};
+    let src = ColorProfile::new_from_slice(icc).ok()?;
+    let (w, h) = (img.width(), img.height());
+    let (px, layout) = if img.color().has_alpha() {
+        (img.to_rgba8().into_raw(), Layout::Rgba)
+    } else {
+        (img.to_rgb8().into_raw(), Layout::Rgb)
+    };
+    let t = src
+        .create_transform_8bit(
+            layout,
+            &ColorProfile::new_srgb(),
+            layout,
+            TransformOptions::default(),
+        )
+        .ok()?;
+    let mut out = vec![0; px.len()];
+    t.transform(&px, &mut out).ok()?;
+    if layout == Layout::Rgba {
+        // The transform need not carry alpha over; the source's is the truth.
+        for (o, s) in out
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(px.as_chunks::<4>().0)
+        {
+            o[3] = s[3];
+        }
+        image::RgbaImage::from_raw(w, h, out).map(Into::into)
+    } else {
+        image::RgbImage::from_raw(w, h, out).map(Into::into)
+    }
+}
+
 /// The RGB profile that renders R = G = B as `icc`, a gray matrix/TRC
 /// profile, renders that gray: its tone curve on all three channels, under
 /// sRGB's colorants, which add up to the PCS white as the gray axis does.
