@@ -82,13 +82,64 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), Er
     Ok((img, icc))
 }
 
+/// A grid's layout, as its `ImageGrid` item states it.
+pub(crate) struct Grid {
+    pub rows: usize,
+    pub columns: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The layout of the primary item if it is a grid, read from the grid item's
+/// own data (ISO/IEC 23008-12:2022 §6.6.2.3): version 0, flags, rows - 1,
+/// columns - 1, then the output width and height in 16 bits, or in 32 when
+/// flags bit 0 is set. zenavif-parse 0.6.2 derives the layout from the
+/// items' `ispe` sizes instead, and where it cannot (a layered tile, for one)
+/// guesses one column and no output size.
+pub(crate) fn grid(parser: &AvifParser<'_>) -> Result<Option<Grid>, Error> {
+    if parser.grid_config().is_none() {
+        return Ok(None);
+    }
+    let data = parser.primary_data().map_err(malformed)?;
+    let bad = || malformed("the grid item's data is too short or of an unknown version");
+    let [version, flags, rows, columns, rest @ ..] = &*data else {
+        return Err(bad());
+    };
+    if *version != 0 {
+        return Err(bad());
+    }
+    let (width, height) = if flags & 1 == 0 {
+        let [w0, w1, h0, h1, ..] = rest else {
+            return Err(bad());
+        };
+        (
+            u32::from(u16::from_be_bytes([*w0, *w1])),
+            u32::from(u16::from_be_bytes([*h0, *h1])),
+        )
+    } else {
+        let [w0, w1, w2, w3, h0, h1, h2, h3, ..] = rest else {
+            return Err(bad());
+        };
+        (
+            u32::from_be_bytes([*w0, *w1, *w2, *w3]),
+            u32::from_be_bytes([*h0, *h1, *h2, *h3]),
+        )
+    };
+    Ok(Some(Grid {
+        rows: usize::from(*rows) + 1,
+        columns: usize::from(*columns) + 1,
+        width,
+        height,
+    }))
+}
+
 /// The colour (or alpha) item as one frame of planes, grids stitched.
 /// Also returns the frame's own matrix and range.
 fn decode_item(
     parser: &AvifParser<'_>,
     alpha: bool,
 ) -> Result<(Decoded, (MatrixCoefficients, ColorRange)), Error> {
-    let Some(grid) = parser.grid_config().cloned() else {
+    let Some(grid) = grid(parser)? else {
         let data = if alpha {
             parser
                 .alpha_data()
@@ -97,7 +148,7 @@ fn decode_item(
         } else {
             parser.primary_data().map_err(malformed)?
         };
-        let f = decode_av1(&data)?;
+        let f = decode_av1(&data, Layer::of(parser))?;
         let ci = f.color_info();
         return Ok((
             Decoded::from_frame(&f),
@@ -108,7 +159,7 @@ fn decode_item(
         return Err(unsupported("alpha on a grid image is not decoded yet"));
     }
     let n = parser.grid_tile_count();
-    if n != usize::from(grid.rows) * usize::from(grid.columns) {
+    if n != grid.rows * grid.columns {
         return Err(malformed(
             "the grid's tile count does not match its rows and columns",
         ));
@@ -116,31 +167,56 @@ fn decode_item(
     let mut tiles = Vec::with_capacity(n);
     for i in 0..n {
         let data = parser.tile_data(i).map_err(malformed)?;
-        tiles.push(decode_av1(&data)?);
+        tiles.push(decode_av1(&data, Layer::of(parser))?);
     }
     let ci = tiles[0].color_info();
-    let stitched = Decoded::stitch(
-        &tiles,
-        grid.columns.into(),
-        grid.output_width,
-        grid.output_height,
-    )?;
+    let stitched = Decoded::stitch(&tiles, grid.columns, grid.width, grid.height)?;
     Ok((stitched, (ci.matrix_coefficients, ci.color_range)))
+}
+
+/// Which layer of a layered image to show: the `a1op` operating point and
+/// the `lsel` layer, as libavif reads them. Neither given: the highest layer.
+#[derive(Clone, Copy, Default)]
+struct Layer {
+    operating_point: u8,
+    /// `Some(n)`: the n-th frame the data yields; `None`: the last.
+    index: Option<usize>,
+}
+
+impl Layer {
+    fn of(parser: &AvifParser<'_>) -> Layer {
+        Layer {
+            operating_point: parser.operating_point().map_or(0, |o| o.op_index),
+            index: parser
+                .layer_selector()
+                .map(|l| l.layer_id)
+                .filter(|&id| id != 0xFFFF)
+                .map(usize::from),
+        }
+    }
 }
 
 /// Decode one AV1 still on the caller's thread. With one thread no worker
 /// exists, so a panic inside the decoder unwinds to the caller's guard
 /// instead of leaving it waiting (the hang in imazen/zenavif#78).
-fn decode_av1(data: &[u8]) -> Result<Frame, Error> {
+fn decode_av1(data: &[u8], layer: Layer) -> Result<Frame, Error> {
     let mut settings = rav1d_safe::Settings::default();
     settings.threads = 1;
     settings.frame_size_limit = MAX_DIMENSION * MAX_DIMENSION;
+    // A layered image holds its layers in one temporal unit. Without `lsel`
+    // only the operating point's highest layer is output; with it, every
+    // layer is, in order, and the selected one is kept.
+    settings.operating_point = layer.operating_point;
+    settings.all_layers = layer.index.is_some();
     let mut dec = Decoder::with_settings(settings).map_err(malformed)?;
-    let mut frame = dec.decode(data).map_err(malformed)?;
-    if frame.is_none() {
-        frame = dec.flush().map_err(malformed)?.into_iter().next();
+    let first = dec.decode(data).map_err(malformed)?;
+    let rest = dec.flush().map_err(malformed)?;
+    let mut frames = first.into_iter().chain(rest);
+    match layer.index {
+        Some(i) => frames.nth(i),
+        None => frames.last(),
     }
-    frame.ok_or_else(|| malformed("the AV1 data holds no frame"))
+    .ok_or_else(|| malformed("the AV1 data holds no frame for the selected layer"))
 }
 
 /// Planes copied out of a frame, at 16 bits whatever the depth.
@@ -355,7 +431,13 @@ fn to_rgb(d: &Decoded, (mc, full): (u16, bool)) -> Result<DynamicImage, Error> {
 
     let k = coefficients(mc)?;
     let (cw, ch) = d.chroma_size();
-    let (sx, sy) = (w as f32 / cw as f32, h as f32 / ch as f32);
+    // The subsampling factor, not w / cw: with an odd width or height the
+    // last chroma sample covers one luma sample, and w / cw is not 2.
+    let (sx, sy) = match d.layout {
+        PixelLayout::I420 => (2.0, 2.0),
+        PixelLayout::I422 => (2.0, 1.0),
+        _ => (1.0, 1.0),
+    };
     // Bilinear chroma, sample centres aligned.
     let sample = |plane: &[u16], x: usize, y: usize| -> f32 {
         if (cw, ch) == (w, h) {
@@ -685,7 +767,7 @@ mod tests {
             );
             let parser = AvifParser::from_bytes(&avif).unwrap();
             let obu = parser.primary_data().unwrap();
-            let ours = Decoded::from_frame(&decode_av1(&obu).unwrap());
+            let ours = Decoded::from_frame(&decode_av1(&obu, Layer::default()).unwrap());
             let (obu_path, yuv) = (dir.join(format!("{i}.obu")), dir.join(format!("{i}.yuv")));
             std::fs::write(&obu_path, &*obu).unwrap();
             let ran = std::process::Command::new("dav1d")
@@ -790,6 +872,95 @@ mod tests {
                 .is_some()
         );
         assert_eq!(decode(&avif).unwrap().0, rgb);
+        // Through the public path too, which inspects the file first: a
+        // grid's primary item is no AV1 data, so its header facts come from
+        // a tile.
+        let info = crate::decode_check(&avif).unwrap();
+        assert_eq!((info.width, info.height), (160, 128));
+    }
+
+    /// libavif's own decode of `avif`, as `avifdec` writes it to PNG;
+    /// `None` when avifdec is not installed.
+    fn avifdec(avif: &[u8], name: &str) -> Option<DynamicImage> {
+        if cfg!(target_family = "wasm") {
+            return None; // no processes
+        }
+        let dir = std::env::temp_dir().join(format!("imagoverto-avifdec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, png) = (
+            dir.join(format!("{name}.avif")),
+            dir.join(format!("{name}.png")),
+        );
+        std::fs::write(&src, avif).unwrap();
+        let out = std::process::Command::new("avifdec")
+            .arg(&src)
+            .arg(&png)
+            .output()
+            .ok()?;
+        assert!(
+            out.status.success(),
+            "avifdec: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Some(image::open(&png).unwrap())
+    }
+
+    /// The largest difference of any RGB sample.
+    fn worst(a: &DynamicImage, b: &DynamicImage) -> u8 {
+        assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+        a.to_rgb8()
+            .as_raw()
+            .iter()
+            .zip(b.to_rgb8().as_raw())
+            .map(|(&p, &q)| p.abs_diff(q))
+            .max()
+            .unwrap()
+    }
+
+    /// An odd width or height leaves the last chroma sample covering one luma
+    /// sample; chroma is still at half resolution, not at width / chroma
+    /// width (which drifts by up to half a sample across the image).
+    #[test]
+    fn odd_sizes_match_avifdec() {
+        // Colour that changes from pixel to pixel, so a chroma drift shows.
+        let noise = testimg::gray_noise(161, 97);
+        let ramp = testimg::gradient_rgb(161, 97);
+        let src = DynamicImage::ImageRgb8(image::RgbImage::from_fn(161, 97, |x, y| {
+            let n = noise.get_pixel(x, y)[0];
+            let r = ramp.get_pixel(x, y);
+            image::Rgb([n, r[1], 255 - n / 2])
+        }));
+        for sub in ["420", "422"] {
+            let avif = reference!(
+                &src,
+                &["-q", "90", "-y", sub, "-s", "8"],
+                &format!("odd{sub}")
+            );
+            let Some(theirs) = avifdec(&avif, &format!("odd{sub}")) else {
+                eprintln!("avifdec not available: libavif decode not compared");
+                return;
+            };
+            let (ours, _) = decode(&avif).unwrap();
+            let w = worst(&ours, &theirs);
+            assert!(w <= 3, "{sub}: off by {w} from avifdec");
+        }
+    }
+
+    /// A layered (progressive) image shows its highest layer, as libavif does.
+    #[test]
+    fn layered_image_shows_its_highest_layer() {
+        let src = DynamicImage::ImageRgb8(testimg::gradient_rgb(128, 96));
+        let Some(avif) = avifenc(&src, &["--progressive", "-q", "90", "-s", "8"], "layered") else {
+            eprintln!("avifenc not available: libavif reference not checked");
+            return;
+        };
+        let Some(theirs) = avifdec(&avif, "layered") else {
+            eprintln!("avifdec not available: libavif decode not compared");
+            return;
+        };
+        let (ours, _) = decode(&avif).unwrap();
+        let w = worst(&ours, &theirs);
+        assert!(w <= 3, "off by {w} from avifdec");
     }
 
     #[test]

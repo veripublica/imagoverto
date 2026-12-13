@@ -136,12 +136,19 @@ pub fn inspect(bytes: &[u8]) -> Result<Info, Error> {
         Format::Avif => {
             let p = zenavif_parse::AvifParser::from_bytes(bytes)
                 .map_err(|e| malformed(e.to_string()))?;
-            let meta = p.primary_metadata().map_err(|e| malformed(e.to_string()))?;
-            let (width, height) = match p.grid_config() {
-                Some(g) if g.output_width != 0 && g.output_height != 0 => {
-                    (g.output_width, g.output_height)
-                }
-                _ => (meta.max_frame_width.get(), meta.max_frame_height.get()),
+            // A grid's primary item holds the grid's layout, not AV1 data:
+            // its tiles carry the sequence header, and they all agree.
+            let grid = crate::avif::grid(&p)?;
+            let meta = if grid.is_some() {
+                p.tile_data(0)
+                    .and_then(|t| zenavif_parse::AV1Metadata::parse_av1_bitstream(&t))
+            } else {
+                p.primary_metadata()
+            }
+            .map_err(|e| malformed(e.to_string()))?;
+            let (width, height) = match grid {
+                Some(g) => (g.width, g.height),
+                None => (meta.max_frame_width.get(), meta.max_frame_height.get()),
             };
             Ok(Info {
                 format,

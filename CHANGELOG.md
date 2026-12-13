@@ -7,6 +7,29 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [Unreleased]
+
+### Fixed
+
+- AVIF grid images were refused through `convert`, `inspect` and
+  `decode_check` with "EOF": the header facts were read from the grid item,
+  which holds the grid's layout, not AV1 data. They now come from a tile.
+- AVIF grid layout is read from the grid item itself (ISO/IEC 23008-12
+  §6.6.2.3). zenavif-parse 0.6.2 derives it from the items' sizes and, for
+  layered tiles, guessed one column and no output size.
+- AVIF with an odd width or height and 4:2:0 or 4:2:2 chroma: chroma was
+  placed at width ÷ chroma width instead of half resolution, drifting by up to
+  half a chroma sample across the image (colours off by up to 24 against
+  libavif). Now within 2.
+- Layered AVIF (spatial or quality layers in one image) showed its first,
+  lowest layer. It now shows the highest, as libavif does; an `a1op`
+  operating point or an `lsel` layer, when given, is honoured.
+
+Checked on the 322 AVIF files of the AV1-AVIF and link-u sample sets against
+libavif's avifdec: 285 convert (282 before), and every one avifdec also reads
+comes out the same size and within 3 of it, except 8-bit limited-range
+monochrome, where avifdec's PNG output leaves the range unexpanded.
+
 ## [0.1.7] - 2026-12-10
 
 ### Changed

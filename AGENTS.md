@@ -266,6 +266,19 @@ Traps found by measurement:
   the browsers do. The docs of zenavif-parse and zenravif give the reverse.
 - **zenavif-parse 0.6.2** misreads `base_q_idx` and lossless (imazen/zenavif#46,
   fixed on main only), so `inspect` reports AVIF `lossless` as unknown.
+- **AVIF grids:** the grid item's data is its layout, not AV1, so header facts
+  come from tile 0. The layout is read from that data (`avif::grid`), not from
+  zenavif-parse's `grid_config`, which derives it from `ispe` sizes and falls
+  back to N×1 with no output size (layered tiles).
+- **Layered AVIF:** one temporal unit can hold several layers. rav1d-safe
+  decodes with `all_layers = false` and the last frame is kept (the highest
+  layer, as libavif shows it); `a1op` sets the operating point; an `lsel`
+  layer turns `all_layers` on and keeps that frame.
+- **Chroma upsampling** uses the subsampling factor (2 or 1), not width ÷
+  chroma width: with an odd size the last chroma sample covers one luma
+  sample, and the ratio drifts.
+- **avifdec's PNG output** of 8-bit limited-range monochrome leaves Y
+  unexpanded (16–235); compare such files through its JPEG output.
 - **jxl-encoder 0.3.4** stores the cancellation token but never checks it
   (imazen/jxl-encoder#77; fixed on main in 0.4.0, unreleased).
 
@@ -363,9 +376,10 @@ wasm-pack build imagoverto-wasm --target web --no-pack
 python3 -m http.server -d imagoverto-wasm 8000   # then open /demo/
 ```
 
-Reference tools in tests: `dav1d`, `djxl`, `avifenc`. A test whose tool is
-missing passes with a note; CI installs them on Linux. AVIF planes are tested
-byte for byte against dav1d, and there is a no-hang test. Test images are
+Reference tools in tests: `dav1d`, `djxl`, `avifenc`, `avifdec`. A test whose
+tool is missing passes with a note; CI installs them on Linux. AVIF planes are
+tested byte for byte against dav1d, odd sizes and layered images against
+avifdec's RGB, and there is a no-hang test. Test images are
 generated in code; a real file, if ever needed, goes in `tests/fixtures/` with
 its source and licence in `tests/fixtures/SOURCES.md`.
 
