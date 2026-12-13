@@ -957,10 +957,7 @@ mod tests {
             dir.join(format!("{name}.png")),
         );
         std::fs::write(&src, avif).unwrap();
-        // Bilinear, as ours: with libyuv present (Ubuntu's libavif),
-        // `automatic` takes libyuv's nearest-sample path instead.
         let out = std::process::Command::new("avifdec")
-            .args(["-u", "bilinear"])
             .arg(&src)
             .arg(&png)
             .output()
@@ -971,6 +968,18 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         Some(image::open(&png).unwrap())
+    }
+
+    /// Whether avifdec converts YUV to RGB with libyuv (Ubuntu's libavif
+    /// does). libyuv fills the last column of an odd-width image differently
+    /// from libavif's own path, under every `-u` mode: up to 27 (4:2:0) and
+    /// 42 (4:2:2) off from ours on `odd_sizes_match_avifdec`, at most 1 elsewhere
+    /// (libavif 1.3.0, libyuv 1922, 2026-12-13).
+    fn avifdec_uses_libyuv() -> bool {
+        std::process::Command::new("avifdec")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("libyuv : available"))
     }
 
     /// The largest difference of any RGB sample.
@@ -1008,7 +1017,15 @@ mod tests {
                 eprintln!("avifdec not available: libavif decode not compared");
                 return;
             };
-            let (ours, _) = decode(&avif).unwrap();
+            let (mut ours, _) = decode(&avif).unwrap();
+            let mut theirs = theirs;
+            if avifdec_uses_libyuv() {
+                // A drift would show across the whole width; only libyuv's
+                // last column differs, so leave that column out.
+                let (w, h) = (ours.width() - 1, ours.height());
+                ours = ours.crop_imm(0, 0, w, h);
+                theirs = theirs.crop_imm(0, 0, w, h);
+            }
             let w = worst(&ours, &theirs);
             assert!(w <= 3, "{sub}: off by {w} from avifdec");
         }
