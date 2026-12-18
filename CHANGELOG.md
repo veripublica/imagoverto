@@ -7,6 +7,23 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.1.9] - 2026-12-18
+
+### Changed
+
+- Dependency round 2026-12-17, lock-only: no manifest changed, and no
+  dependency moved past the round's targets. Among them: `zune-jpeg` 0.5.17,
+  `moxcms` 0.8.2, `cc` 1.14.0, `wide` 1.8.0 and `yuv` 0.8.23.
+- Pull requests are welcome, under AGPL-3.0-only with no contributor agreement
+  (`CONTRIBUTING.md`, `LICENSING.md`). There is no other licence to ask for.
+
+### Tests
+
+- The AVIF comparison with `avifdec` now also covers odd sizes. Where
+  `avifdec` converts YUV with libyuv (Ubuntu's libavif), its last column of
+  an odd-width image differs from libavif's own path, so that column is left
+  out of the comparison there. No library or CLI behaviour changed.
+
 ## [0.1.8] - 2026-12-13
 
 ### Added

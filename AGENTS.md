@@ -4,7 +4,7 @@
 true at every release. Past changes: `CHANGELOG.md`. API docs:
 <https://docs.rs/imagoverto>.
 
-Figures below name the versions they were measured on. Current version: 0.1.8.
+Figures below name the versions they were measured on. Current version: 0.1.9.
 
 ## Scope
 
@@ -140,7 +140,7 @@ print no envelope. `inspect` also describes an unreadable image in the envelope.
 ```json
 {
   "tool": "imagoverto",
-  "tool_version": "0.1.8",
+  "tool_version": "0.1.9",
   "convention": "0.7",
   "status": "ok",
   "inputs": [{
@@ -256,10 +256,10 @@ xiph/rav1e#151), an ICC profile, monochrome, or stopping when cancelled.
 `zenravif` is a dev-dependency only: the AVIF decoder's tests encode their input
 with it, because they need lossless AVIF and options ravif lacks. It is pinned
 to a git revision without its `asm` feature, and cargo drops a version-less
-dev-dependency from the published crate, so users need no `[patch]`. When
-zenravif 0.2.0 is on crates.io, it can take over AVIF output for lossless AVIF
-and ICC profiles; the AVIF quality curves are then refitted, and the reference
-tests and measurements re-run.
+dev-dependency from the published crate, so users need no `[patch]`.
+zenravif 0.2.0 has been on crates.io since 2026-12-15 and can take over AVIF
+output for lossless AVIF and ICC profiles; the AVIF quality curves are then
+refitted, and the reference tests and measurements re-run.
 
 Traps found by measurement:
 
@@ -297,7 +297,8 @@ Traps found by measurement:
 - **avifdec's PNG output** of 8-bit limited-range monochrome leaves Y
   unexpanded (16–235); compare such files through its JPEG output.
 - **jxl-encoder 0.3.4** stores the cancellation token but never checks it
-  (imazen/jxl-encoder#77; fixed on main in 0.4.0, unreleased).
+  (imazen/jxl-encoder#77; 0.4.0, on crates.io since 2026-12-15, is meant to fix
+  it, not yet checked here).
 
 Known `cargo audit` warnings, unmaintained and not vulnerabilities: `paste` (via
 rav1d-safe, zenjxl) and `proc-macro-error2` (via zenjxl).
@@ -426,5 +427,6 @@ or NOT READY.
 
 AGPL-3.0-only, with no commercial option, because the `zen*` codecs are
 `AGPL-3.0-only OR LicenseRef-Imazen-Commercial`. `LICENSING.md` says what this
-means in practice. Converting an image puts no licence on the result. External
-pull requests are not accepted until a CLA exists (`CONTRIBUTING.md`).
+means in practice. Converting an image puts no licence on the result. Pull
+requests are welcome under AGPL-3.0-only, inbound = outbound, with no CLA
+(`CONTRIBUTING.md`).

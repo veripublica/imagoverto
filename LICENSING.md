@@ -8,10 +8,8 @@ veripublica tools:
 
 **→ [Licensing FAQ](https://github.com/veripublica/epubsana/blob/main/LICENSING-FAQ.md)**
 
-That FAQ is written for the tools that also offer a commercial license. Its
-answers about using the tools, about plugins and about GPL-3.0 software apply
-here unchanged. `imagoverto` differs in one way, explained below: it offers no
-commercial license.
+Its answers about using the tools, about plugins and about GPL-3.0 software
+apply here unchanged.
 
 ---
 
@@ -32,18 +30,11 @@ hobbyist/commercial distinction in how you may *use* it.
 
 ## Why AGPL-3.0-only, with no commercial option?
 
-The other veripublica tools are AGPL-3.0-only **or** a commercial license.
-`imagoverto` is not, for a concrete reason: its WebP, AVIF and JPEG XL support
-comes from Imazen's `zen*` codecs, which are themselves
-`AGPL-3.0-only OR LicenseRef-Imazen-Commercial`. A veripublica commercial
-license could never cover Imazen's code, so it would promise something it
-cannot deliver.
-
-If you want to embed `imagoverto` in a closed-source product you distribute, or
-run a modified version as a network service without publishing your changes,
-write to us. The copyright holder can grant other terms for `imagoverto`'s own
-code. For the codecs you would also need terms from
-[Imazen](https://github.com/imazen).
+No veripublica tool offers a commercial license, and `imagoverto` never did.
+There is no other license to ask for. Its WebP, AVIF and JPEG XL support comes
+from Imazen's `zen*` codecs, which are
+`AGPL-3.0-only OR LicenseRef-Imazen-Commercial`; their commercial terms come
+from [Imazen](https://github.com/imazen) and cover only their code.
 
 ## What is it built on, and under which licenses?
 
@@ -70,16 +61,16 @@ reader encode their AVIF input with `zenravif` (from
 `zenavif-serialize`, taken from Imazen's repositories and pinned to one
 commit each: AGPL-3.0-only OR LicenseRef-Imazen-Commercial, and
 BSD-3-Clause for `zenavif-serialize`. They are test dependencies only, and
-are not in the crate on crates.io, the binaries or the npm package. When
-zenravif 0.2.0 is published on crates.io, it may take over AVIF output from
-`ravif`, under the same license as the other `zen*` codecs.
+are not in the crate on crates.io, the binaries or the npm package. zenravif
+0.2.0 has been on crates.io since 2026-12-15 and may take over AVIF output
+from `ravif`, under the same license as the other `zen*` codecs.
 
 The npm package `@veripublica/imagoverto-wasm` and the web page are this
 library compiled to WebAssembly, with `wasm-bindgen` and `js-sys` (MIT OR
 Apache-2.0) as the JavaScript boundary. They are AGPL-3.0-only too.
 
 `ravif` is the BSD-licensed AVIF encoder that `zenravif` was forked from. It
-writes imagoverto's AVIF while `zenravif` 0.2.0 is not on crates.io.
+writes imagoverto's AVIF.
 
 ## Can a Sigil or calibre plugin use `imagoverto`? Can GPL-3.0 software?
 
@@ -89,10 +80,9 @@ which walks through GPLv3 §13 and AGPLv3 §13 and quotes both.
 
 ## Contributing
 
-External contributions are not being accepted yet. To keep the option of
-granting other terms, the copyright holder must hold full copyright, so a CLA
-has to exist before any external code can be merged. That mechanism is not
-built yet. See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+Pull requests are welcome under AGPL-3.0-only, and contributors keep their
+copyright; there is nothing to sign. [`CONTRIBUTING.md`](./CONTRIBUTING.md) says
+what makes one easy to take.
 
 ---
 

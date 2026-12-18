@@ -18,4 +18,4 @@ AVIF needs one too: the AVIF encoder on crates.io can't write lossless AVIF or a
 
 imagoverto only converts. It won't pick a format for you, resize an image or decide whether the result is worth keeping. The options, the JSON report, the library, the npm package and my measurements are in [AGENTS.md](https://github.com/veripublica/imagoverto/blob/main/AGENTS.md).
 
-The images you convert are yours, and you can use the tool commercially for free. The code is AGPL-3.0-only, with no commercial licence; [LICENSING.md](https://github.com/veripublica/imagoverto/blob/main/LICENSING.md) says why. I can't accept pull requests yet, and [CONTRIBUTING.md](https://github.com/veripublica/imagoverto/blob/main/CONTRIBUTING.md) explains that too.
+The images you convert are yours, and you can use the tool commercially for free. The code is AGPL-3.0-only, with no commercial licence; [LICENSING.md](https://github.com/veripublica/imagoverto/blob/main/LICENSING.md) says why. Pull requests are welcome under it; [CONTRIBUTING.md](https://github.com/veripublica/imagoverto/blob/main/CONTRIBUTING.md) says how.
