@@ -342,6 +342,10 @@ that quality, clamped to the fitted range of 45–95 (`src/encode.rs`).
   (photos and drawings disagree at effort 3). After the fit `balanced` is
   within 0.07 of WebP; JPEG XL `balanced` is 6–13% (photos) and 6–9%
   (drawings) smaller than 0.1.9's at the same quality.
+- JPEG XL on small sources: from JPEGs under 5 KB it is 26–44% larger than
+  WebP at the same quality (below 95) for the same distance; from 5–50 KB
+  about equal at q80; from 50 KB up 10–30% smaller. Effort 7 or 9 saves 2–5%
+  under 5 KB and moves the distance up (120 JPEGs per size class, 0.2.0).
 - AVIF (zenravif 0.2): measured at WebP 45, 55, …, 95 per speed (the
   midpoint of photos and drawings, 1–4 apart) and interpolated linearly
   between those points. After the fit `balanced` is within 0.10 of WebP.
