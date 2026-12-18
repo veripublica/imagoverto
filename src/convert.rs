@@ -1072,6 +1072,18 @@ mod tests {
         }
     }
 
+    /// `jpeg_quality_for` is what a JPEG conversion writes, as `inspect`
+    /// reads it back, across and beyond the fitted range.
+    #[test]
+    fn jpeg_quality_for_is_what_a_jpeg_carries() {
+        let src = png(&DynamicImage::ImageRgb8(testimg::gradient_rgb(32, 24)));
+        for q in [1, 30, 45, 60, 75, 80, 90, 95, 100] {
+            let out = convert(&src, &Options::new(Format::Jpeg).with_quality(q)).unwrap();
+            let carried = crate::inspect(&out.bytes).unwrap().jpeg_quality;
+            assert_eq!(carried, Some(crate::jpeg_quality_for(q)), "quality {q}");
+        }
+    }
+
     const LEVELS: [Compression; 3] = [
         Compression::Smaller,
         Compression::Balanced,

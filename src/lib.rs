@@ -28,6 +28,22 @@ pub use decode::decode_check;
 pub use error::Error;
 pub use format::Format;
 pub use inspect::{Info, inspect};
+
+/// The libjpeg quality (1–100) that a JPEG target at this `--quality`
+/// writes: the scale of the `image` crate's encoder and of
+/// [`Info::jpeg_quality`], so a caller can compare it with a JPEG source's
+/// own quality before converting. The mapping is imagoverto's fit to WebP's
+/// scale and may change between minor versions when it is refitted;
+/// qualities outside 45–95 give the value at 45 or 95, as a conversion does.
+///
+/// ```
+/// assert_eq!(imagoverto::jpeg_quality_for(80), 81);
+/// assert_eq!(imagoverto::jpeg_quality_for(100), imagoverto::jpeg_quality_for(95));
+/// ```
+#[must_use]
+pub fn jpeg_quality_for(quality: u8) -> u8 {
+    encode::jpeg_quality(quality)
+}
 pub use limits::{MAX_DECODED_BYTES, MAX_DIMENSION};
 
 /// The crate version, with a `+<short-hash>[.dirty]` suffix when built from a

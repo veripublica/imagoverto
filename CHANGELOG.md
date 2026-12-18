@@ -7,6 +7,16 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [Unreleased]
+
+### Added
+
+- `jpeg_quality_for(quality) -> u8`: the libjpeg quality that a JPEG target
+  at this quality writes, on the same scale as `Info::jpeg_quality`. A
+  caller can compare it with a JPEG source's own quality before converting,
+  without copying imagoverto's curve. The values are unchanged; a test checks
+  that a converted JPEG carries exactly this quality.
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed

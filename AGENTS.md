@@ -203,6 +203,10 @@ println!("{} → {} bytes, {:?}", out.input_size, out.bytes.len(), out.quality);
   `jpeg_quality` (`Option`, the libjpeg quality the luminance table matches).
 - `Options::check` tells whether options can be honoured for any image, without
   one.
+- `jpeg_quality_for(u8) -> u8`: the libjpeg quality a JPEG target at that
+  quality writes, on the scale of `Info::jpeg_quality`, so a caller can
+  compare it with a JPEG source's own quality. It follows the JPEG fit and
+  can move when that is refitted.
 - `Error`: `Unrecognized`, `Malformed`, `TooLarge`, `Animated`, `Unsupported`,
   `InvalidOptions`, `TransparencyNeedsBackground`, `BitDepthTooHigh`,
   `TooManyPixels`, `Cancelled`, `Internal`.

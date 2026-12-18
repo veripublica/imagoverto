@@ -140,7 +140,7 @@ fn encode_jpeg(img: &DynamicImage, icc: Option<&[u8]>, quality: u8) -> Result<Ve
 /// photos and 60 drawings from Baris's shelf (measured 2026-10-30,
 /// `examples/calibrate.rs`; photos match about 5 below the curve, drawings
 /// about 5 above). Clamped to the fitted range, as for [`jxl_distance`].
-fn jpeg_quality(webp_quality: u8) -> u8 {
+pub(crate) fn jpeg_quality(webp_quality: u8) -> u8 {
     let q = f32::from(webp_quality).clamp(45.0, 95.0);
     (0.004615 * q * q - 0.17453 * q + 65.691).round() as u8
 }
