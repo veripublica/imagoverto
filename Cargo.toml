@@ -1,6 +1,6 @@
 [package]
 name = "imagoverto"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 # The family floor (R19); every codec here needs less (1.93 at most).
 rust-version = "1.95"

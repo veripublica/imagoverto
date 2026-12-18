@@ -4,7 +4,7 @@
 true at every release. Past changes: `CHANGELOG.md`. API docs:
 <https://docs.rs/imagoverto>.
 
-Figures below name the versions they were measured on. Current version: 0.2.0.
+Figures below name the versions they were measured on. Current version: 0.2.1.
 
 ## Scope
 
@@ -131,7 +131,7 @@ print no envelope. `inspect` also describes an unreadable image in the envelope.
 ```json
 {
   "tool": "imagoverto",
-  "tool_version": "0.2.0",
+  "tool_version": "0.2.1",
   "convention": "0.7",
   "status": "ok",
   "inputs": [{
@@ -216,7 +216,7 @@ println!("{} → {} bytes, {:?}", out.input_size, out.bytes.len(), out.quality);
 For input you do not trust, two options bound the work:
 
 - `Options::with_max_pixels` refuses an image from its header, before anything
-  is decoded. It is what bounds a JPEG XL encode.
+  is decoded.
 - `Options::with_cancel` takes a `Cancel` token, cancelled from another thread
   or created with a deadline (`Cancel::after`). See [Limits](#limits).
 
@@ -312,9 +312,12 @@ Traps found by measurement:
 - 16384 pixels per side and 512 MiB decoded. Chosen, not measured: comfortably
   above any real e-book image.
 - **Cancellation:** imagoverto checks the token before decoding and before
-  encoding, and the WebP encoder checks it as it works, stopping within about
-  0.1 s. A started JPEG XL or AVIF encode runs to its end. The JPEG and PNG
-  encoders and the decoders do not check it.
+  encoding, and the WebP, AVIF and JPEG XL encoders check it as they work.
+  Measured on 1, 4 and 12 MP images, cancelled at 10–90% of the encode
+  (0.2.0, 2026-12-18): AVIF (every level, lossy and lossless) and JPEG XL
+  return within 0.03 s; WebP lossless `smaller` within 0.3 s mostly, at worst
+  2.6 s, and near its end it may finish instead. The JPEG and PNG encoders
+  and the decoders do not check it.
 - Refused as `Unsupported`, recognised by the JPEG frame header: CMYK (or
   YCCK) JPEG, by its four components, because `image` 0.25.10 reports it as
   RGB and converts it without the profile; arithmetic-coded, lossless and
