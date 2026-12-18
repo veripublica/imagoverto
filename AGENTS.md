@@ -4,7 +4,7 @@
 true at every release. Past changes: `CHANGELOG.md`. API docs:
 <https://docs.rs/imagoverto>.
 
-Figures below name the versions they were measured on. Current version: 0.1.9.
+Figures below name the versions they were measured on. Current version: 0.2.0.
 
 ## Scope
 
@@ -22,19 +22,13 @@ imagoverto is an independent product and knows nothing about books.
 Input is an image, a target format and an optional quality. Output is the new
 file and the facts: bytes, the quality used or `lossless`, sizes, findings.
 
-**AVIF is written lossily only, in sRGB.** The AVIF encoder, ravif on rav1e,
-has no lossless mode and writes no ICC profile (see [Codecs](#codecs)). An AVIF
-target without a quality returns `InvalidOptions` in the library and exit 2 in
-the CLI, as JPEG does; a source with a profile other than sRGB is converted to
-sRGB first (`IMG-010`).
-
 Rules the code follows:
 
 - **No quality means lossless.** WebP, JPEG XL and PNG use their lossless
   modes. JPEG to JPEG XL recompresses losslessly: the original JPEG is kept
-  inside and a decoder can return it byte for byte. A JPEG or AVIF target
-  without a quality is refused: JPEG has no lossless mode, and rav1e cannot
-  write one.
+  inside and a decoder can return it byte for byte. AVIF is lossless too (on
+  RGB planes, quantizer 0), at 1.6–5× the size of lossless WebP. A JPEG
+  target without a quality is refused: JPEG has no lossless mode.
 - **A quality is always lossy.** 100 is the highest lossy quality, not lossless.
   PNG with a quality is refused.
 - **Lossless never lowers bit depth.** 16 bits to an 8-bit format losslessly is
@@ -44,7 +38,7 @@ Rules the code follows:
   checked before any pixel is allocated. No caller can raise them.
 - **Animation is refused,** not cut down to one frame.
 - **Gray stays gray.** It goes to the encoder as L8, except WebP, which has no
-  gray mode, and AVIF, which ravif writes as YCbCr only (see [Codecs](#codecs)).
+  gray mode. AVIF writes gray without alpha monochrome (one plane).
 - **Alpha is never dropped silently.** Transparent to an alpha-less target is
   refused unless a background is given; the flattening is then reported.
 - **Metadata:** ICC is kept, unless it describes sRGB: every output format
@@ -56,10 +50,7 @@ Rules the code follows:
   under sRGB's colorants. Exactly gray RGB under a gray profile goes out as
   gray. Gray pixels under an RGB profile are widened to RGB. A profile that
   fits no written pixels (Lab, a gray one with tables, an unreadable header)
-  is dropped and reported (`IMG-009`). AVIF is written without a profile, so
-  a profile that would be kept is applied instead: the pixels are converted to
-  sRGB (perceptual intent, out-of-gamut colours clipped) and the conversion
-  reports it (`IMG-010`). EXIF orientation is applied to the pixels. Other
+  is dropped and reported (`IMG-009`). EXIF orientation is applied to the pixels. Other
   EXIF and XMP are dropped, except in JPEG to JPEG XL recompression, which keeps
   the file as it was.
 - **Errors are values.** A codec panic is caught and returned as
@@ -140,7 +131,7 @@ print no envelope. `inspect` also describes an unreadable image in the envelope.
 ```json
 {
   "tool": "imagoverto",
-  "tool_version": "0.1.9",
+  "tool_version": "0.2.0",
   "convention": "0.7",
   "status": "ok",
   "inputs": [{
@@ -176,7 +167,7 @@ to a crate.
 | `IMG-007` | `convert.jpeg_not_kept` | warning | The original JPEG could not be kept; its decoded pixels were stored losslessly. |
 | `IMG-008` | `convert.srgb_profile_dropped` | info | The ICC profile is sRGB, the default without one, so it was not written. |
 | `IMG-009` | `convert.profile_dropped` | warning | The ICC profile does not describe the written pixels' colour space, so it was not written. |
-| `IMG-010` | `convert.converted_to_srgb` | warning | The format is written without an ICC profile (AVIF), so the colours were converted to sRGB; colours outside sRGB were clipped. |
+| `IMG-010` | `convert.converted_to_srgb` | warning | Not emitted since 0.2.0: AVIF keeps the ICC profile. 0.1.8–0.1.9 converted AVIF to sRGB and reported it here; the code stays reserved. |
 | `IMG-100` | `inspect.header` | info | What the header says. |
 | `IMG-101` | `inspect.not_decodable` | error | The image does not decode; the envelope's status is then `problems`. |
 
@@ -184,7 +175,7 @@ to a crate.
 
 ```toml
 [dependencies]
-imagoverto = { version = "0.1", default-features = false }
+imagoverto = { version = "0.2", default-features = false }
 ```
 
 `default-features = false` leaves out the CLI and its serde dependencies.
@@ -242,47 +233,54 @@ new worker when a new option or file ends a running conversion.
 | JPEG | `image` | `image` (baseline) |
 | PNG | `image` | `image` |
 | WebP | `zenwebp` | `zenwebp` |
-| JPEG XL | `zenjxl` | `zenjxl`, `jxl-encoder` (JPEG recompression) |
-| AVIF | `zenavif-parse` + `rav1d-safe` 0.6 | `ravif` 0.13 (rav1e 0.8), lossy only |
+| JPEG XL | `zenjxl-decoder` 0.4 | `jxl-encoder` 0.4 (also JPEG recompression) |
+| AVIF | `zenavif-parse` 0.7 + `rav1d-safe` 0.8 | `zenravif` 0.2 (zenrav1e 0.2) |
 
-AVIF is written with `ravif` from crates.io, without its `asm` feature (nasm)
-or its `threading` feature (a rayon pool): 8-bit YCbCr 4:4:4, alpha at a
-quality halfway from the colour's to 100, one thread. On 60 photos and 60
-drawings (each book's largest image) it wrote no broken image, and at equal size its butteraugli distance
-is about 5% (photos) and 15% (drawings) above libaom's (avifenc 1.4.2,
-2026-12-13). What it cannot do: lossless (rav1e has no lossless path,
-xiph/rav1e#151), an ICC profile, monochrome, or stopping when cancelled.
+JPEG XL goes straight to imazen's encoder and decoder: zenjxl, the wrapper
+used until 0.1.9, has no release on them. jxl-encoder runs without its
+default `butteraugli-loop`, which changes what a distance gives. The decoder
+accepts codestream Level 10, as libjxl does (its default, Level 5, refuses
+16-bit lossless, which imagoverto writes), and does not dither 8-bit output.
 
-`zenravif` is a dev-dependency only: the AVIF decoder's tests encode their input
-with it, because they need lossless AVIF and options ravif lacks. It is pinned
-to a git revision without its `asm` feature, and cargo drops a version-less
-dev-dependency from the published crate, so users need no `[patch]`.
-zenravif 0.2.0 has been on crates.io since 2026-12-15 and can take over AVIF
-output for lossless AVIF and ICC profiles; the AVIF quality curves are then
-refitted, and the reference tests and measurements re-run.
+AVIF is written with `zenravif` from crates.io, without its `asm` feature
+(nasm) or its `threading` feature (a rayon pool), on one thread: 8-bit, lossy
+YCbCr 4:4:4 with alpha at a quality halfway from the colour's to 100, or
+lossless on RGB planes; gray without alpha monochrome; the ICC profile kept;
+the stop token checked. On 60 photos and 60 drawings (an even spread over the
+shelf) its worst 32×32 block differs from the source by 16.9 on average at
+raw quality 40 (below any quality imagoverto asks for), none of its blocks is
+worse than twice ravif's on the same image, and every file decodes
+(2026-12-18). At the same distance it is 8–11% (photos) and 23–33% (drawings)
+smaller than ravif 0.13, the encoder of 0.1.8–0.1.9, and about 2× slower at
+the same speed number.
 
 Traps found by measurement:
 
-- **zenavif is not used.** It always pulls rav1d-safe, and 0.1.6 pins the 0.5
-  line, which hangs and mis-decodes (imazen/zenavif#78). rav1d-safe 0.6.0 is the
-  first that matches dav1d byte for byte.
+- **zenavif is not used.** 0.1.6 pinned rav1d-safe's 0.5 line, which hangs
+  and mis-decodes (imazen/zenavif#78); 0.2.0 is on 0.8.1 but brings a wide
+  tree, and the grid, odd-size, layered and crop handling here is checked
+  against avifdec. rav1d-safe matches dav1d byte for byte from 0.6.0 on; 0.8.1
+  gives the same pixels as 0.6.0 on 322 public AVIF files, none hangs.
 - **AVIF decode runs on one thread:** no worker that could hang the caller, and
   it works on wasm.
-- **ravif 0.13 / rav1e 0.8.1:** quality 100 is still lossy (max error 1–4 on
-  test images). It writes 4:4:4 only and gray as YCbCr. It takes no stop token.
-- **zenravif 0.1.3:** `with_lossless` is lossy; `AlphaColorMode::Premultiplied`
-  writes alpha 255 as about 1; `with_rotation` takes the irot code 0–3, not
-  degrees; lossy output is visibly corrupt on some real images (avifenc is fine
-  on the same images). All are fixed on upstream main, unpublished.
+- **zenravif 0.1.3** (not used): `with_lossless` is lossy;
+  `AlphaColorMode::Premultiplied` writes alpha 255 as about 1; lossy output is
+  visibly corrupt on some real images. 0.2.0 fixes all three. `with_rotation`
+  takes the irot code 0–3, not degrees.
+- **zenravif options:** QM is on by default (2–3% smaller for 8% more time) and
+  stays on; VAQ and still-image tuning change nothing measurable and stay off.
+- **ravif 0.13** (0.1.8–0.1.9; not used): quality 100 is still lossy, no
+  ICC, gray as YCbCr, no stop token; at speed 10 some blocks break (worst
+  32×32 block 28.9 off).
 - **zenravif** tiles images over 1 MP and then uses the whole rayon pool unless
   `with_num_threads` is set. Output bytes do not depend on the thread count.
 - **zenwebp 0.4.6:** lossy L8 is copied unscaled into limited-range Y, stretching
-  and clipping tones (fixed on main only), and lossless L8 skips the full VP8L
-  encoder (imazen/zenwebp#57). Gray goes in as RGB.
+  and clipping tones, and lossless L8 skips the full VP8L encoder
+  (imazen/zenwebp#57). Gray still goes in as RGB on 0.5.0 (not re-checked).
 - **imir:** read as HEIF 2022 does (axis 0 is a top-bottom flip), as libavif and
   the browsers do. The docs of zenavif-parse and zenravif give the reverse.
-- **zenavif-parse 0.6.2** misreads `base_q_idx` and lossless (imazen/zenavif#46,
-  fixed on main only), so `inspect` reports AVIF `lossless` as unknown.
+- **zenavif-parse 0.6.2** misreads `base_q_idx` and lossless (imazen/zenavif#46),
+  so `inspect` reports AVIF `lossless` as unknown (not re-checked on 0.7.1).
 - **AVIF grids:** the grid item's data is its layout, not AV1, so header facts
   come from tile 0. The layout is read from that data (`avif::grid`), not from
   zenavif-parse's `grid_config`, which derives it from `ispe` sizes and falls
@@ -296,12 +294,14 @@ Traps found by measurement:
   sample, and the ratio drifts.
 - **avifdec's PNG output** of 8-bit limited-range monochrome leaves Y
   unexpanded (16–235); compare such files through its JPEG output.
-- **jxl-encoder 0.3.4** stores the cancellation token but never checks it
-  (imazen/jxl-encoder#77; 0.4.0, on crates.io since 2026-12-15, is meant to fix
-  it, not yet checked here).
+- **jxl-encoder 0.3.4** stored the cancellation token but never checked it
+  (imazen/jxl-encoder#77); 0.4.0 checks it.
+- **zenjxl-decoder 0.4 defaults:** Level 5 refuses 16-bit lossless and CMYK;
+  8-bit dithering moves pixels by 1 against libjxl. Both are set back.
+- **AVIF with a profile from CICP:** the ICC profile built for it carries the
+  creation time, so converting the same file twice gives other bytes.
 
-Known `cargo audit` warnings, unmaintained and not vulnerabilities: `paste` (via
-rav1d-safe, zenjxl) and `proc-macro-error2` (via zenjxl).
+`cargo audit` reports nothing (2026-12-18).
 
 ## Limits
 
@@ -324,7 +324,7 @@ rav1d-safe, zenjxl) and `proc-macro-error2` (via zenjxl).
 
 ## Measurements
 
-All measured on 0.1.0's encoders, 2026-10-30 (AVIF: ravif, 2026-12-13), on 60 photos and 60 drawings from
+Measured on 0.2.0's encoders (zenwebp 0.5, jxl-encoder 0.4, zenravif 0.2), 2026-12-18; JPEG on 0.1.0's, 2026-10-30. On 60 photos and 60 drawings from
 a private shelf of e-books. The books are not in this repository and never will
 be; the numbers are. `examples/calibrate.rs` re-checks them. Test images are
 generated in code.
@@ -334,21 +334,21 @@ maps it to the setting whose mean butteraugli distance (3-norm) matches WebP's a
 that quality, clamped to the fitted range of 45–95 (`src/encode.rs`).
 
 - JPEG: photos match about 5 below the curve, drawings about 5 above.
-- JPEG XL: the worst point is 0.14 from the curve at effort 5, 0.48 at effort 3.
-- AVIF (ravif 0.13, measured 2026-12-13 on a fresh even spread of the same
-  shelf): measured at WebP 45, 55, …, 95 per speed and interpolated linearly
-  between those points, because ravif's quality-to-quantizer map bends at 82
-  and a quadratic missed it by up to 3.6. Photos match 1–6 below the points,
-  drawings 2–5 above. At `balanced` the AVIF is about as large as the WebP
-  of the same quality and takes about 13× its time; `smaller` is 8–30%
-  smaller than WebP from quality 75 up.
+- JPEG XL: the worst point is 0.18 from the curve at effort 5, 0.65 at effort 3
+  (photos and drawings disagree at effort 3). After the fit `balanced` is
+  within 0.07 of WebP; JPEG XL `balanced` is 6–13% (photos) and 6–9%
+  (drawings) smaller than 0.1.9's at the same quality.
+- AVIF (zenravif 0.2): measured at WebP 45, 55, …, 95 per speed (the
+  midpoint of photos and drawings, 1–4 apart) and interpolated linearly
+  between those points. After the fit `balanced` is within 0.10 of WebP.
+  At `balanced` the AVIF is 10–13% (q45) to 18–34% (q95) smaller than the
+  WebP of the same quality and takes 25–30× its time (2.4–2.9 s per MP).
+- WebP method 2 (`faster`) is mapped onto method 4's scale: from zenwebp 0.5
+  on it needs a quality 2–3 higher to match (within 0.03 after the fit).
 - The sample has to be an even spread over the shelf. A sample of each
   book's largest image (covers, plates) put WebP 0.25 further from the
   source at quality 95 and moved the AVIF fit 5–11 quality points down.
-  The JPEG and JPEG XL fits were re-checked on the even spread on
-  2026-12-13 and still hold.
-- WebP method 2 needs no mapping of its own: it fits within 0.5 of the same
-  quality.
+  Every fit since 2026-12-13 is on the even spread.
 - Two 60-image samples of the shelf differ by about 4 AVIF q at q80, so all
   levels of a format are refitted together, on one sample.
 
@@ -360,10 +360,11 @@ conversion, or the dimensions; each level has its own quality fit.
 
 | Format | Setting (`smaller` / `balanced` / `faster`) | `smaller` | `faster` |
 | --- | --- | --- | --- |
-| JPEG XL lossy | effort 5 / 5 / 3 | as `balanced` | about 4× quicker; 9–20% larger |
+| JPEG XL lossy | effort 5 / 5 / 3 | as `balanced` | about 4× quicker; 4–19% larger |
 | JPEG XL lossless | effort 9 / 7 / 7 | about 5% smaller, 6× the time | as `balanced` |
-| AVIF (lossy only) | speed 4 / 6 / 8 | 8–23% smaller, 1.2–3.7× the time | about 12% quicker, 1–2% larger |
-| WebP lossy | method 4 / 4 / 2 | as `balanced` | slightly quicker, about 1% larger |
+| AVIF lossy | speed 4 / 8 / 10 | 4–26% smaller, 5–6× the time (15–20 s per MP) | about 3.5× quicker, 43–95% larger |
+| AVIF lossless | speed 4 / 4 / 7 | as `balanced` | about 2.3× quicker, 45–55% larger |
+| WebP lossy | method 4 / 4 / 2 | as `balanced` | slightly quicker, 7–8% larger |
 | WebP lossless | `-z` 9 / 6 / 2 | 2% smaller, 12–23× the time | |
 | PNG | deflate Best / Default / Fast | about 1% smaller, 2–3× slower | far quicker, about 30% larger |
 | JPEG | none | | |
@@ -371,7 +372,35 @@ conversion, or the dimensions; each level has its own quality fit.
 Where a higher setting bought nothing, a level keeps the lower one: JPEG XL lossy
 effort 5 is as small as 7 and 2.4× quicker, and WebP method 6 is no smaller than
 4. JPEG XL lossless effort 6 and below is 40–80% larger than 7, larger than PNG
-on drawings, so `faster` keeps 7.
+on drawings, so `faster` keeps 7. AVIF speed 6 is only 2–4% smaller than 8 for
+1.5× the time. Lossless AVIF is 1.6–5× the size of lossless WebP.
+
+### Encode time
+
+Seconds per megapixel, median (p90), for one `imagoverto convert` from file
+to file on one core of an Apple M2 Pro (10 cores) with 8 running at once
+(decode included; images of at least 0.05 MP; 0.2.0, 2026-12-18). At
+`--quality 80`:
+
+| Format | `smaller` | `balanced` | `faster` |
+| --- | --- | --- | --- |
+| AVIF | 16.5 (26) | 2.2 (3.9) | 0.66 (1.1) |
+| JPEG XL | 0.25 (0.37) | 0.24 (0.37) | 0.12 (0.22) |
+| WebP | 0.17 (0.25) | 0.18 (0.26) | 0.11 (0.18) |
+| JPEG | 0.07 (0.16) | 0.07 (0.16) | 0.07 (0.16) |
+
+Lossless, drawings from PNG (photos from JPEG differ: JPEG XL recompresses
+them at 0.25):
+
+| Format | `smaller` | `balanced` | `faster` |
+| --- | --- | --- | --- |
+| AVIF | 4.6 (8.6) | 4.5 (8.4) | 2.0 (3.9) |
+| JPEG XL | 5.8 (9.3) | 0.96 (1.3) | 0.87 (1.3) |
+| WebP | 6.0 (16) | 0.18 (0.49) | 0.11 (0.28) |
+| PNG | 0.14 (0.23) | 0.08 (0.19) | 0.05 (0.14) |
+
+The time grows with the content, not only the pixel count: plan for the
+p90, and more on large, detailed photos.
 
 ## Layout
 

@@ -14,8 +14,6 @@ imagoverto -i cover.webp --image-format jpeg --quality 85
 
 This writes `cover.jpg` next to your image and doesn't touch the original. Leave out `--quality` and nothing is lost, except that JPEG has no lossless mode, so a JPEG target always needs one.
 
-AVIF needs one too: the AVIF encoder on crates.io can't write lossless AVIF or a colour profile, so imagoverto writes AVIF lossily, in sRGB, and says so when it had to convert the colours.
-
 imagoverto only converts. It won't pick a format for you, resize an image or decide whether the result is worth keeping. The options, the JSON report, the library, the npm package and my measurements are in [AGENTS.md](https://github.com/veripublica/imagoverto/blob/main/AGENTS.md).
 
 The images you convert are yours, and you can use the tool commercially for free. The code is AGPL-3.0-only, with no commercial licence; [LICENSING.md](https://github.com/veripublica/imagoverto/blob/main/LICENSING.md) says why. Pull requests are welcome under it; [CONTRIBUTING.md](https://github.com/veripublica/imagoverto/blob/main/CONTRIBUTING.md) says how.

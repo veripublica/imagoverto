@@ -254,9 +254,7 @@
         $("hint").textContent =
           format === "png" ? "PNG is always lossless." :
           format === "jpeg" && !quality ? "JPEG has no lossless mode: choose a quality." :
-          format === "avif" && !quality ? "AVIF is written lossily only: choose a quality." :
           !quality ? "Lossless: the new file decodes to exactly the same pixels. From a JPEG to JPEG XL, the original JPEG is kept inside." :
-          format === "avif" ? "Quality is one scale across formats, calibrated against WebP. AVIF is written in sRGB." :
           "Quality is one scale across formats, calibrated against WebP.";
       }
 
@@ -313,7 +311,7 @@
         if (!file || !worker) return;
         hint();
         const opts = options();
-        if ((opts.format === "jpeg" || opts.format === "avif") && !opts.quality) {
+        if (opts.format === "jpeg" && !opts.quality) {
           resultEl.hidden = true;
           statusEl.textContent = "Choose a quality to convert to " + names[opts.format] + ".";
           return;

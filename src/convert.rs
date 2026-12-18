@@ -77,8 +77,8 @@ impl Options {
     }
 
     /// Whether these options can be honoured for some image, checked without
-    /// one: fails with [`Error::InvalidOptions`] for a JPEG or AVIF target
-    /// without a quality, PNG with one, or a quality outside 1–100.
+    /// one: fails with [`Error::InvalidOptions`] for a JPEG target without
+    /// a quality, PNG with one, or a quality outside 1–100.
     pub fn check(&self) -> Result<(), Error> {
         check_options(self).map(|_| ())
     }
@@ -363,9 +363,8 @@ pub fn convert(input: &[u8], options: &Options) -> Result<Conversion, Error> {
             Some(p)
         }
         Some(p) => {
-            // WebP and AVIF (as written here) store gray as RGB.
-            let gray_out =
-                !img.color().has_color() && !matches!(target, Format::WebP | Format::Avif);
+            // WebP stores gray as RGB.
+            let gray_out = !img.color().has_color() && target != Format::WebP;
             match icc::fit(&p, gray_out) {
                 Fit::Keep => Some(p),
                 Fit::Replace(rgb) => Some(rgb),
@@ -377,22 +376,6 @@ pub fn convert(input: &[u8], options: &Options) -> Result<Conversion, Error> {
         }
         None => None,
     };
-    // ravif writes no ICC profile: render the pixels into sRGB, which a file
-    // without one means.
-    let icc = match icc {
-        Some(p) if target == Format::Avif => {
-            match icc::to_srgb(&img, &p) {
-                Some(converted) => {
-                    img = converted;
-                    findings.push(Finding::ConvertedToSrgb);
-                }
-                None => findings.push(Finding::ProfileDropped),
-            }
-            None
-        }
-        icc => icc,
-    };
-
     let mode = match quality {
         Quality::Lossless => encode::Mode::Lossless,
         Quality::Lossy(q) => encode::Mode::Lossy(q),
@@ -432,10 +415,6 @@ fn check_options(options: &Options) -> Result<Quality, Error> {
         })
     };
     match (options.format, options.quality) {
-        (Format::Avif, None) => invalid(
-            "AVIF is written lossily only (its encoder, ravif, has no lossless mode); \
-             give a quality (1-100) to convert to AVIF",
-        ),
         (Format::Jpeg, None) => {
             invalid("JPEG has no lossless mode; give a quality (1-100) to convert to JPEG")
         }
@@ -606,16 +585,46 @@ mod tests {
         dir.join(name)
     }
 
-    /// AVIF is written lossily only (rav1e has no lossless mode): colour,
-    /// transparency and gray come back close, read by our decoder and, when
-    /// installed, by libavif's avifdec, which must agree with it.
+    /// Lossless AVIF gives back every pixel, to our decoder and, when
+    /// installed, to libavif's avifdec: colour, alpha, gray and gray + alpha.
+    #[test]
+    fn lossless_avif_is_exact() {
+        let gray_alpha = DynamicImage::ImageLumaA8(rgba().to_luma_alpha8());
+        let cases = [
+            rgb(),
+            rgba(),
+            DynamicImage::ImageLuma8(testimg::gray_noise(64, 48)),
+            gray_alpha,
+        ];
+        for (i, src) in cases.into_iter().enumerate() {
+            let c = convert(&png(&src), &Options::new(Format::Avif)).unwrap();
+            assert_eq!(c.quality, Quality::Lossless);
+            assert!(c.findings.is_empty(), "{:?}: {:?}", src.color(), c.findings);
+            assert_eq!(pixels(&c.bytes), src, "ours, {:?}", src.color());
+            if cfg!(target_family = "wasm") {
+                continue; // no temp dir, no processes
+            }
+            let (avif, out) = (tmp(&format!("ll{i}.avif")), tmp(&format!("ll{i}.png")));
+            std::fs::write(&avif, &c.bytes).unwrap();
+            match run("avifdec", &[&avif, &out]) {
+                Some(()) => {
+                    let theirs = image::open(&out).unwrap();
+                    assert_eq!(
+                        theirs.to_rgba8(),
+                        src.to_rgba8(),
+                        "avifdec, {:?}",
+                        src.color()
+                    );
+                }
+                None => eprintln!("avifdec not available: lossless AVIF not cross-checked"),
+            }
+        }
+    }
+
+    /// Lossy AVIF: colour, transparency and gray come back close, read by our
+    /// decoder and, when installed, by libavif's avifdec, which must agree.
     #[test]
     fn avif_is_written_lossily() {
-        let lossless = Options::new(Format::Avif);
-        assert!(matches!(
-            lossless.check(),
-            Err(Error::InvalidOptions { .. })
-        ));
         let gray = DynamicImage::ImageLuma8(rgb().to_luma8());
         for (i, src) in [rgb(), rgba(), gray].into_iter().enumerate() {
             let c = convert(&png(&src), &Options::new(Format::Avif).with_quality(90)).unwrap();
@@ -662,42 +671,48 @@ mod tests {
         }
     }
 
-    /// ravif writes no ICC profile, so AVIF gets the pixels in sRGB, said so.
+    /// AVIF keeps the source's profile and pixels, as the other formats do.
     #[test]
-    fn avif_gets_srgb_pixels() {
+    fn avif_keeps_the_profile() {
         let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
-        // A P3 colour inside sRGB's gamut has other sRGB values: they must
-        // change, not pass through.
         let red = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
             16,
             16,
             image::Rgb([200, 120, 60]),
         ));
-        let opts = Options::new(Format::Avif).with_quality(95);
-        let c = convert(&png_with_icc(&red, &p3), &opts).unwrap();
-        assert!(c.findings.contains(&Finding::ConvertedToSrgb));
-        let out = decode(&c.bytes).unwrap();
-        assert!(out.icc.is_none());
-        let want = crate::icc::to_srgb(&red, &p3).unwrap().to_rgb8();
-        assert_ne!(want.get_pixel(0, 0).0, [200, 120, 60]);
-        let got = out.image.to_rgb8();
-        let diff = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
-        assert!(diff(got.get_pixel(8, 8).0, want.get_pixel(8, 8).0) <= 4);
-        // A gray profile over gray pixels converts too; alpha is kept.
+        for opts in [
+            Options::new(Format::Avif),
+            Options::new(Format::Avif).with_quality(95),
+        ] {
+            let c = convert(&png_with_icc(&red, &p3), &opts).unwrap();
+            assert!(!c.findings.contains(&Finding::ConvertedToSrgb));
+            let out = decode(&c.bytes).unwrap();
+            assert_eq!(out.icc.as_deref(), Some(p3.as_slice()));
+            let got = out.image.to_rgb8();
+            let d = got
+                .get_pixel(8, 8)
+                .0
+                .iter()
+                .zip([200, 120, 60])
+                .map(|(a, b)| a.abs_diff(b))
+                .max();
+            assert!(d <= Some(2), "{d:?}");
+        }
+        // A gray profile over gray pixels is kept, gray, with its alpha.
         let gray_icc = moxcms::ColorProfile::new_gray_with_gamma(2.2)
             .encode()
             .unwrap();
         let ga = DynamicImage::ImageLumaA8(rgba().to_luma_alpha8());
-        let c = convert(&png_with_icc(&ga, &gray_icc), &opts).unwrap();
-        assert!(c.findings.contains(&Finding::ConvertedToSrgb));
+        let c = convert(&png_with_icc(&ga, &gray_icc), &Options::new(Format::Avif)).unwrap();
         let out = decode(&c.bytes).unwrap();
-        assert!(out.icc.is_none() && out.image.color().has_alpha());
+        assert_eq!(out.icc.as_deref(), Some(gray_icc.as_slice()));
+        assert_eq!(out.image.to_luma_alpha8(), ga.to_luma_alpha8());
         // A profile for no pixels written (CMYK) is dropped, as for any target.
         let mut cmyk = moxcms::ColorProfile::new_display_p3().encode().unwrap();
         cmyk[16..20].copy_from_slice(b"CMYK");
+        let opts = Options::new(Format::Avif).with_quality(95);
         let c = convert(&png_with_icc(&rgb(), &cmyk), &opts).unwrap();
         assert!(c.findings.contains(&Finding::ProfileDropped));
-        assert!(!c.findings.contains(&Finding::ConvertedToSrgb));
     }
 
     #[test]
@@ -717,7 +732,6 @@ mod tests {
         let input = png(&rgb());
         for opts in [
             Options::new(Format::Jpeg),
-            Options::new(Format::Avif),
             Options::new(Format::Png).with_quality(80),
             Options::new(Format::WebP).with_quality(0),
             Options::new(Format::WebP).with_quality(101),
@@ -1038,25 +1052,23 @@ mod tests {
         }
     }
 
-    /// The WebP encoder itself honours the token, not only imagoverto's
-    /// checks around it: a token stopped before the encode makes it give up
-    /// at its first check. (How soon it stops once under way is measured,
-    /// not tested: it depends on the machine.) jxl-encoder
-    /// 0.3.4 takes a token but never checks it; ravif takes none, so AVIF
-    /// stops only at imagoverto's checks before and after the encode.
+    /// The WebP, AVIF and JPEG XL encoders themselves honour the token, not
+    /// only imagoverto's checks around them: a token stopped before the
+    /// encode makes them give up at their first check. (How soon one stops
+    /// once under way is measured, not tested: it depends on the machine.)
     #[test]
     fn the_encoders_check_the_token() {
         let img = DynamicImage::ImageRgb8(testimg::gradient_rgb(256, 256));
         let cancel = Cancel::new();
         cancel.cancel();
-        // JPEG XL joins once jxl-encoder checks the token (0.4.0).
-        let format = Format::WebP;
-        for mode in [encode::Mode::Lossless, encode::Mode::Lossy(80)] {
-            let with = |c: &Cancel| {
-                encode::encode(&img, None, format, mode, Compression::Balanced, Some(c))
-            };
-            assert_eq!(with(&cancel), Err(Error::Cancelled), "{format} {mode:?}");
-            assert!(with(&Cancel::new()).is_ok());
+        for format in [Format::WebP, Format::Avif, Format::Jxl] {
+            for mode in [encode::Mode::Lossless, encode::Mode::Lossy(80)] {
+                let with = |c: &Cancel| {
+                    encode::encode(&img, None, format, mode, Compression::Balanced, Some(c))
+                };
+                assert_eq!(with(&cancel), Err(Error::Cancelled), "{format} {mode:?}");
+                assert!(with(&Cancel::new()).is_ok());
+            }
         }
     }
 

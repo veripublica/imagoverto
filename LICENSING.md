@@ -44,9 +44,9 @@ The codecs that matter for licensing are these. The full list is in
 | Crate | What for | License |
 |---|---|---|
 | `zenwebp` | WebP read and write | AGPL-3.0-only OR LicenseRef-Imazen-Commercial |
-| `zenjxl`, `jxl-encoder` (with `jxl-encoder-simd`, `zenjpeg`) | JPEG XL read and write, JPEG → JPEG XL recompression | AGPL-3.0-only OR LicenseRef-Imazen-Commercial |
+| `zenjxl-decoder`, `jxl-encoder` (with `jxl-encoder-simd`, `zenjpeg`) | JPEG XL read and write, JPEG → JPEG XL recompression | AGPL-3.0-only OR LicenseRef-Imazen-Commercial |
 | `rav1d-safe` | AVIF read (the AV1 data) | AGPL-3.0-only OR LicenseRef-Imazen-Commercial |
-| `ravif`, `rav1e` | AVIF write | BSD-3-Clause, BSD-2-Clause |
+| `zenravif`, `zenrav1e` | AVIF write | AGPL-3.0-only OR LicenseRef-Imazen-Commercial |
 | `zenavif-parse` | AVIF read (the container) | MPL-2.0 |
 | `image` | JPEG and PNG read and write | MIT OR Apache-2.0 |
 | `moxcms` | colour profiles | BSD-3-Clause OR Apache-2.0 |
@@ -55,22 +55,15 @@ The rest are small permissive crates: MIT, Apache-2.0, BSD, Zlib, CC0 or
 Unlicense, most of them dual-licensed. All of them are compatible with
 AGPL-3.0-only.
 
-**Nothing in the published crate comes from git.** The tests of the AVIF
-reader encode their AVIF input with `zenravif` (from
-[imazen/cavif-rs](https://github.com/imazen/cavif-rs)), `zenrav1e` and
-`zenavif-serialize`, taken from Imazen's repositories and pinned to one
-commit each: AGPL-3.0-only OR LicenseRef-Imazen-Commercial, and
-BSD-3-Clause for `zenavif-serialize`. They are test dependencies only, and
-are not in the crate on crates.io, the binaries or the npm package. zenravif
-0.2.0 has been on crates.io since 2026-12-15 and may take over AVIF output
-from `ravif`, under the same license as the other `zen*` codecs.
+**Nothing comes from git.** Every dependency, the AVIF encoder included, is
+taken from crates.io.
 
 The npm package `@veripublica/imagoverto-wasm` and the web page are this
 library compiled to WebAssembly, with `wasm-bindgen` and `js-sys` (MIT OR
 Apache-2.0) as the JavaScript boundary. They are AGPL-3.0-only too.
 
-`ravif` is the BSD-licensed AVIF encoder that `zenravif` was forked from. It
-writes imagoverto's AVIF.
+`zenravif` is Imazen's fork of the BSD-licensed `ravif`, which wrote
+imagoverto's AVIF in 0.1.8 and 0.1.9.
 
 ## Can a Sigil or calibre plugin use `imagoverto`? Can GPL-3.0 software?
 

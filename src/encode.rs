@@ -23,10 +23,9 @@ pub(crate) enum Mode {
 
 /// Encode `img` to `format`. The caller has already settled what the format
 /// cannot hold: no transparency for JPEG, no 16-bit for a lossless target that
-/// stores 8 bits, no lossless JPEG or AVIF, no ICC profile for AVIF. `img`
-/// carries no fully-opaque alpha channel. WebP stops early, with
-/// [`Error::Cancelled`], once `cancel` stops (JPEG XL is handed it too, but
-/// jxl-encoder 0.3.4 does not check it yet; ravif takes no token).
+/// stores 8 bits, no lossless JPEG. `img` carries no fully-opaque alpha
+/// channel. WebP, AVIF and JPEG XL stop early, with [`Error::Cancelled`],
+/// once `cancel` stops.
 pub(crate) fn encode(
     img: &DynamicImage,
     icc: Option<&[u8]>,
@@ -47,10 +46,7 @@ pub(crate) fn encode(
         },
         Format::WebP => encode_webp(img, icc, mode, level, stop),
         Format::Jxl => encode_jxl(img, icc, mode, level, stop),
-        Format::Avif => match mode {
-            Mode::Lossy(q) => encode_avif(img, q, level),
-            Mode::Lossless => unreachable!("ravif has no lossless mode; refused before encoding"),
-        },
+        Format::Avif => encode_avif(img, icc, mode, level, cancel),
     };
     let res = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         Err(Error::Internal {
@@ -74,7 +70,7 @@ pub(crate) fn recompress_jpeg_to_jxl(jpeg: &[u8]) -> Result<Vec<u8>, Error> {
             format: Format::Jpeg,
             reason: format!("cannot be recompressed to JPEG XL: {e}"),
         };
-        let data = jxl_encoder::jpeg::read_jpeg(jpeg).map_err(|e| fail(&e))?;
+        let data = jxl_encoder::jpeg::read_jpeg(jpeg, None, None).map_err(|e| fail(&e))?;
         jxl_encoder::jpeg::encode_jpeg_to_jxl_container(&data).map_err(|e| fail(&e))
     };
     catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
@@ -171,8 +167,7 @@ fn encode_webp(
     let (w, h) = (img.width(), img.height());
     // Lossless: libwebp's -z presets 9, 6 (the default) and 2 as (method,
     // effort); -z 9 is 2% smaller at 12-23x the time. Lossy: method 4 (the
-    // default) or 2, which needs no quality mapping of its own (fitted
-    // within 0.5 of the same quality).
+    // default) or 2, whose quality is mapped onto method 4's (`webp_m2_quality`).
     let ((z_method, z_effort), method) = match level {
         Compression::Smaller => ((6, 100.0), 4),
         Compression::Balanced => ((4, 75.0), 4),
@@ -184,9 +179,12 @@ fn encode_webp(
     let mut req = match mode {
         Mode::Lossless => EncodeRequest::lossless(&lossless, &px, layout, w, h),
         Mode::Lossy(q) => {
-            lossy = LossyConfig::new()
-                .with_quality(f32::from(q))
-                .with_method(method);
+            let quality = if method == 2 {
+                webp_m2_quality(q)
+            } else {
+                f32::from(q)
+            };
+            lossy = LossyConfig::new().with_quality(quality).with_method(method);
             EncodeRequest::lossy(&lossy, &px, layout, w, h)
         }
     };
@@ -196,6 +194,15 @@ fn encode_webp(
     req.with_stop(stop)
         .encode()
         .map_err(|e| failed(Format::WebP)(&e))
+}
+
+/// The WebP method-2 quality whose mean butteraugli distance (3-norm)
+/// matches method 4's at `q`: 2-3 higher from zenwebp 0.5 on (fitted over
+/// 60 photos and 60 drawings from Baris's shelf, 2026-12-18; worst point 0.94
+/// from the curve).
+fn webp_m2_quality(q: u8) -> f32 {
+    let q = f32::from(q);
+    (-0.000325 * q * q + 1.00629 * q + 3.3318).clamp(q, 100.0)
 }
 
 /// The JPEG XL lossy effort and lossless effort per level. Lossless effort 6
@@ -212,13 +219,14 @@ fn jxl_effort(level: Compression) -> (u8, u8) {
 /// The JPEG XL butteraugli distance for a WebP-scale quality at a lossy
 /// effort: the distance whose mean butteraugli distance (3-norm) matches
 /// WebP's, fitted over 60 photos and 60 drawings from Baris's shelf
-/// (measured 2026-10-30, `fit_levels`; worst point 0.14 from the curve at
-/// effort 5, 0.48 at effort 3). Clamped to the fitted range.
+/// (jxl-encoder 0.4 and zenwebp 0.5, measured 2026-12-18 on an even spread;
+/// worst point 0.18 from the curve at effort 5, 0.65 at effort 3). Clamped
+/// to the fitted range.
 fn jxl_distance(webp_quality: u8, effort: u8) -> f32 {
     let q = f32::from(webp_quality).clamp(45.0, 95.0);
     let d = match effort {
-        3 => -0.000301 * q * q - 0.00165 * q + 3.5782,
-        _ => -0.000696 * q * q + 0.05173 * q + 2.1431,
+        3 => -0.000412 * q * q + 0.00535 * q + 4.0201,
+        _ => -0.000610 * q * q + 0.03087 * q + 3.4833,
     };
     d.clamp(0.4, 15.0)
 }
@@ -231,7 +239,7 @@ fn encode_jxl(
     level: Compression,
     stop: &dyn enough::Stop,
 ) -> Result<Vec<u8>, Error> {
-    use zenjxl::PixelLayout as L;
+    use jxl_encoder::PixelLayout as L;
     let (px, layout): (Vec<u8>, L) = match img.color() {
         ColorType::L8 => (img.to_luma8().into_raw(), L::Gray8),
         ColorType::La8 => (img.to_luma_alpha8().into_raw(), L::GrayAlpha8),
@@ -246,7 +254,7 @@ fn encode_jxl(
     let meta = icc.map(|icc| jxl_encoder::ImageMetadata::new().with_icc_profile(icc));
     let res = match mode {
         Mode::Lossless => {
-            let cfg = zenjxl::LosslessConfig::new().with_effort(jxl_effort(level).1);
+            let cfg = jxl_encoder::LosslessConfig::new().with_effort(jxl_effort(level).1);
             let mut req = cfg.encode_request(w, h, layout).with_stop(stop);
             if let Some(meta) = &meta {
                 req = req.with_metadata(meta);
@@ -255,7 +263,7 @@ fn encode_jxl(
         }
         Mode::Lossy(q) => {
             let effort = jxl_effort(level).0;
-            let cfg = zenjxl::LossyConfig::new(jxl_distance(q, effort)).with_effort(effort);
+            let cfg = jxl_encoder::LossyConfig::new(jxl_distance(q, effort)).with_effort(effort);
             let mut req = cfg.encode_request(w, h, layout).with_stop(stop);
             if let Some(meta) = &meta {
                 req = req.with_metadata(meta);
@@ -270,35 +278,39 @@ fn ne_bytes(px: Vec<u16>) -> Vec<u8> {
     px.into_iter().flat_map(u16::to_ne_bytes).collect()
 }
 
-/// The ravif speed per level. At the same butteraugli distance, speed 4
-/// files are 8-23% smaller than speed 6 for about 1.2-3.7x the time
-/// (more at high quality); speed 8 is about 12% quicker than 6 for 1-2%
-/// more (60 photos and 60 drawings from Baris's shelf, 2026-12-13).
-fn avif_speed(level: Compression) -> u8 {
-    match level {
-        Compression::Smaller => 4,
-        Compression::Balanced => 6,
-        Compression::Faster => 8,
+/// The zenravif speed per level (60 photos and 60 drawings from Baris's
+/// shelf, 2026-12-18, at the distance WebP reaches at q45-95). Lossy: speed
+/// 8 is 10-25% smaller than ravif's 6 at about 2x its time (2.4-2.9 s per
+/// MP); 6 is only 2-4% smaller than 8 for 1.5x the time; 4 is 6% (photos)
+/// to 29% (drawings) smaller than 8 at 5x the time; 10 takes a quarter of
+/// 8's time for 35% (photos) to 80% (drawings) more. QM is on (its
+/// default: 2-3% smaller for 8% more time); VAQ and still-image tuning
+/// change nothing measurable and stay off. Lossless AVIF is already 1.6-5x
+/// lossless WebP, so only `Faster` leaves speed 4 there.
+fn avif_speed(level: Compression, mode: Mode) -> u8 {
+    match (level, mode) {
+        // Lossless AVIF is already 1.6-5x lossless WebP: only `Faster` leaves 4.
+        (Compression::Faster, Mode::Lossless) => 7,
+        (_, Mode::Lossless) | (Compression::Smaller, _) => 4,
+        (Compression::Balanced, _) => 8,
+        (Compression::Faster, _) => 10,
     }
 }
 
 /// The WebP qualities the AVIF mapping was measured at.
 const AVIF_FIT_AT: [f32; 6] = [45.0, 55.0, 65.0, 75.0, 85.0, 95.0];
 
-/// The ravif quality for a WebP-scale quality at a speed: the one whose mean
-/// butteraugli distance (3-norm) matches WebP's, measured at
+/// The zenravif quality for a WebP-scale quality at a speed: the one whose
+/// mean butteraugli distance (3-norm) matches WebP's, measured at
 /// [`AVIF_FIT_AT`] over 60 photos and 60 drawings from Baris's shelf with
-/// ravif 0.13.0 (2026-12-13; an even spread over the shelf, as for the
-/// other formats; photos match 1-6 below these points, drawings 2-5
-/// above), and interpolated linearly between them. Not a
-/// curve: ravif's own quality-to-quantizer map bends at 82, and a quadratic
-/// missed it by up to 3.6. Clamped to the measured range, as for
-/// [`jxl_distance`].
+/// zenravif 0.2.0 (2026-12-18, an even spread; the midpoint of the photo
+/// and drawing values, which lie 1-4 apart), and interpolated linearly
+/// between them. Clamped to the measured range, as for [`jxl_distance`].
 fn avif_quality(webp_quality: u8, speed: u8) -> f32 {
     let at: [f32; 6] = match speed {
-        4 => [59.7, 65.1, 71.4, 76.7, 84.4, 91.1],
-        6 => [62.5, 69.1, 75.2, 79.8, 85.7, 91.9],
-        _ => [62.9, 69.6, 75.4, 80.4, 85.9, 92.1],
+        4 => [50.2, 53.7, 56.9, 59.9, 71.0, 82.5],
+        8 => [53.5, 56.8, 59.7, 62.6, 72.4, 83.4],
+        _ => [60.0, 63.5, 67.0, 70.0, 78.3, 88.6],
     };
     let q = f32::from(webp_quality).clamp(AVIF_FIT_AT[0], AVIF_FIT_AT[5]);
     let i = AVIF_FIT_AT[1..].iter().position(|&x| q <= x).unwrap_or(4);
@@ -306,26 +318,53 @@ fn avif_quality(webp_quality: u8, speed: u8) -> f32 {
     at[i] + (at[i + 1] - at[i]) * (q - x0) / (x1 - x0)
 }
 
-/// AVIF with ravif (rav1e), lossy, 8-bit YCbCr 4:4:4. Gray goes as RGB:
-/// ravif writes no monochrome AVIF. Alpha is coded at a quality halfway
-/// from the colour's to 100 (as cavif does), with the colour under fully
-/// transparent pixels free to change (`UnassociatedClean`). Encodes on one
-/// thread, and cannot be stopped once started.
-fn encode_avif(img: &DynamicImage, webp_quality: u8, level: Compression) -> Result<Vec<u8>, Error> {
+/// AVIF with zenravif, 8-bit. Lossy is YCbCr 4:4:4; alpha is coded at a
+/// quality halfway from the colour's to 100 (as cavif does), with the colour
+/// under fully transparent pixels free to change (`UnassociatedClean`).
+/// Lossless is quantizer 0 on RGB planes (identity matrix, 4:4:4, full
+/// range), with the colour under transparent pixels kept, as WebP's `exact`.
+/// Gray without alpha is written monochrome (one plane). One thread; the
+/// token is checked during the encode.
+fn encode_avif(
+    img: &DynamicImage,
+    icc: Option<&[u8]>,
+    mode: Mode,
+    level: Compression,
+    cancel: Option<&Cancel>,
+) -> Result<Vec<u8>, Error> {
     use rgb::FromSlice;
-    let speed = avif_speed(level);
-    let quality = avif_quality(webp_quality, speed);
-    let enc = ravif::Encoder::new()
-        .with_quality(quality)
-        .with_alpha_quality(f32::midpoint(quality, 100.0))
+    use zenravif::{AlphaColorMode, BitDepth, ColorModel, Encoder};
+    let speed = avif_speed(level, mode);
+    let mut enc = Encoder::new()
         .with_speed(speed)
-        .with_bit_depth(ravif::BitDepth::Eight)
-        .with_internal_color_model(ravif::ColorModel::YCbCr)
-        .with_alpha_color_mode(ravif::AlphaColorMode::UnassociatedClean);
+        .with_bit_depth(BitDepth::Eight)
+        .with_num_threads(Some(1));
+    enc = match mode {
+        Mode::Lossless => enc
+            .with_lossless(true)
+            .with_internal_color_model(ColorModel::RGB)
+            .with_alpha_color_mode(AlphaColorMode::UnassociatedDirty),
+        Mode::Lossy(q) => {
+            let quality = avif_quality(q, speed);
+            enc.with_quality(quality)
+                .with_alpha_quality(f32::midpoint(quality, 100.0))
+                .with_internal_color_model(ColorModel::YCbCr)
+                .with_alpha_color_mode(AlphaColorMode::UnassociatedClean)
+        }
+    };
+    if let Some(icc) = icc {
+        enc = enc.with_icc_profile(icc.to_vec());
+    }
+    if let Some(cancel) = cancel {
+        enc = enc.with_stop(almost_enough::StopToken::new(cancel.clone()));
+    }
     let (w, h) = (img.width() as usize, img.height() as usize);
     let res = if img.color().has_alpha() {
         let px = img.to_rgba8();
         enc.encode_rgba(imgref::Img::new(px.as_raw().as_rgba(), w, h))
+    } else if !img.color().has_color() {
+        let px = img.to_luma8();
+        enc.encode_gray8(imgref::Img::new(px.as_raw().as_slice(), w, h))
     } else {
         let px = img.to_rgb8();
         enc.encode_rgb(imgref::Img::new(px.as_raw().as_rgb(), w, h))
@@ -340,7 +379,7 @@ mod tests {
 
     #[test]
     fn avif_quality_follows_the_measured_points() {
-        for speed in [4, 6, 8] {
+        for speed in [4, 8, 10] {
             assert_eq!(avif_quality(45, speed), avif_quality(1, speed));
             assert_eq!(avif_quality(95, speed), avif_quality(100, speed));
             let mut last = 0.0;
@@ -350,7 +389,7 @@ mod tests {
                 last = v;
             }
         }
-        assert_eq!(avif_quality(75, 4), 76.7);
-        assert!((avif_quality(80, 6) - 82.75).abs() < 1e-4);
+        assert_eq!(avif_quality(75, 4), 59.9);
+        assert!((avif_quality(80, 8) - 67.5).abs() < 1e-4);
     }
 }

@@ -61,10 +61,9 @@ OPTIONS:
                             The format to encode to. Required.
         --quality <1-100>   Encode lossily at this quality, on one scale across
                             formats. Without it the conversion is lossless:
-                            WebP, JPEG XL and PNG in their lossless
+                            WebP, AVIF, JPEG XL and PNG in their lossless
                             modes, and JPEG to JPEG XL keeps the original JPEG
-                            inside. JPEG and AVIF need a quality (AVIF is
-                            written lossily only, in sRGB); PNG takes none.
+                            inside. JPEG needs a quality; PNG takes none.
         --image-compression <smaller|balanced|faster>
                             Encoding time against file size: smaller files
                             take longer, faster encodes give larger files.
@@ -95,8 +94,8 @@ the sizes and leaves the choice to you. Animated images are not converted.
 
 EXIT CODES:
     0   the image was converted and written.
-    2   imagoverto could not convert: a usage error (including a JPEG or AVIF
-        target without --quality, or PNG with one), an image it cannot read or
+    2   imagoverto could not convert: a usage error (including a JPEG target
+        without --quality, or PNG with one), an image it cannot read or
         convert (not one of the five formats, animated, transparent to JPEG
         without --background, 16 bits to an 8-bit format losslessly, CMYK,
         HDR), an output path that is the input, an existing output file
@@ -1054,7 +1053,6 @@ mod tests {
             usage(&["inspect", "-i", "a", "--image-compression", "faster"]).contains("for convert")
         );
         assert_eq!(usage(&["-i", "a"]), "missing required --image-format");
-        assert!(usage(&["-i", "a", "--image-format", "avif"]).contains("give a quality"));
         // Option-level refusals, before any file is read.
         assert!(
             usage(&["-i", "a", "--image-format", "jpeg"]).contains("JPEG has no lossless mode")

@@ -1,12 +1,13 @@
 //! AVIF decoding: the container with zenavif-parse, the AV1 data with
 //! rav1d-safe, and the rest here.
 //!
-//! zenavif is not used: its 0.1.6 decodes through rav1d-safe 0.5, which hangs
+//! zenavif is not used: its 0.1.6 decoded through rav1d-safe 0.5, which hangs
 //! with worker threads and returns wrong pixels without an error
-//! (imazen/zenavif#78). rav1d-safe 0.6.0 matches dav1d byte for byte.
+//! (imazen/zenavif#78), and the grid, odd-size, layered and crop handling
+//! here is checked against avifdec. rav1d-safe matches dav1d byte for byte.
 
 use image::DynamicImage;
-use rav1d_safe::src::managed::{
+use rav1d_safe::{
     ColorPrimaries, ColorRange, Decoder, Frame, MatrixCoefficients, PixelLayout, Planes,
     TransferCharacteristics,
 };
@@ -270,12 +271,12 @@ struct Decoded {
 
 impl Decoded {
     fn from_frame(f: &Frame) -> Decoded {
-        fn copy8(p: &rav1d_safe::src::managed::PlaneView8<'_>) -> Vec<u16> {
+        fn copy8(p: &rav1d_safe::PlaneView8<'_>) -> Vec<u16> {
             (0..p.height())
                 .flat_map(|y| p.row(y)[..p.width()].iter().map(|&v| u16::from(v)))
                 .collect()
         }
-        fn copy16(p: &rav1d_safe::src::managed::PlaneView16<'_>) -> Vec<u16> {
+        fn copy16(p: &rav1d_safe::PlaneView16<'_>) -> Vec<u16> {
             (0..p.height())
                 .flat_map(|y| p.row(y)[..p.width()].iter().copied())
                 .collect()

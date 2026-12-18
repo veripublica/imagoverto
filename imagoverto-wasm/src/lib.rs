@@ -32,7 +32,7 @@ export type FormatName = "webp" | "avif" | "jxl" | "jpeg" | "png";
 export interface ConvertOptions {
   /** The format to encode to (the CLI's --image-format). */
   format: FormatName;
-  /** 1–100, one scale across formats (WebP's). Always lossy; leave it out for a lossless conversion, which JPEG and AVIF cannot do. */
+  /** 1–100, one scale across formats (WebP's). Always lossy; leave it out for a lossless conversion, which JPEG cannot do. */
   quality?: number;
   /** Encoding time against file size. Never changes what the image looks like. Default "balanced". */
   compression?: "smaller" | "balanced" | "faster";
@@ -365,7 +365,6 @@ mod tests {
             .contains("required")
         );
         assert!(refused(&raw("gif")).contains("webp, avif, jxl, jpeg, png"));
-        assert!(refused(&raw("avif")).contains("give a quality"));
         assert!(refused(&raw("jpeg")).contains("JPEG has no lossless mode"));
         for q in [0.0, 101.0, 80.5, f64::NAN] {
             let r = Raw {

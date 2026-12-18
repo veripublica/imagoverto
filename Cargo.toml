@@ -1,8 +1,8 @@
 [package]
 name = "imagoverto"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2024"
-# The family floor (R19); every codec here needs less (ravif 1.85).
+# The family floor (R19); every codec here needs less (1.93 at most).
 rust-version = "1.95"
 description = "Converts still images between WebP, AVIF, JPEG XL, JPEG and PNG, in pure Rust."
 license = "AGPL-3.0-only"
@@ -39,27 +39,28 @@ serde_json = { version = "1.0.145", optional = true }
 # so the decoders imagoverto exposes are exactly the ones it chose.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 # WebP encode and decode.
-zenwebp = "0.4.6"
-# JPEG XL encode and decode.
-zenjxl = { version = "0.2.1", default-features = false, features = ["encode", "decode"] }
-# zenjxl's encoder, named directly only for `jpeg-reencoding`: JPEG -> JPEG XL
-# that a decoder can turn back into the original JPEG, byte for byte. zenjxl
-# does not expose it. Same version zenjxl resolves.
-jxl-encoder = { version = "0.3.4", default-features = false, features = ["jpeg-reencoding"] }
+zenwebp = "0.5.0"
+# JPEG XL encode, including `jpeg-reencoding`: JPEG -> JPEG XL that a decoder
+# can turn back into the original JPEG, byte for byte. No default features:
+# its default `butteraugli-loop` changes what a distance produces, and the
+# quality mapping was fitted without it.
+jxl-encoder = { version = "0.4.0", default-features = false, features = ["std", "convenience", "jpeg-reencoding"] }
+# JPEG XL decode.
+zenjxl-decoder = "0.4.0"
 # AVIF decode: the container with zenavif-parse, the AV1 data with rav1d-safe.
-# 0.6.0 is the first rav1d-safe that matches dav1d byte for byte (epublift,
-# 0/480 frames differ, 0/9 hangs, 2026-10-29). Baris's decision, 2026-10-29.
-zenavif-parse = "0.6.2"
-rav1d-safe = "0.6.0"
-# AVIF encode (Baris, 2026-12-13): ravif on rav1e, from crates.io, while
-# zenravif 0.2.0 is not. No default features: `asm` needs nasm (the family
-# builds with no C toolchain) and `threading` brings rayon threads into a
-# library that runs one conversion per call. rav1e has no lossless mode, so
-# AVIF output is lossy only; ravif writes no ICC profile, so the pixels go
-# to sRGB first. Measured on the shelf: 0/120 broken, about 5% (photos) and
-# 15% (drawings) behind libaom at equal size (scratchpad/ravif, 2026-12-13).
-ravif = { version = "0.13.0", default-features = false }
-# The pixel-buffer types ravif takes.
+# rav1d-safe matches dav1d byte for byte from 0.6.0 on (epublift, 0/480 frames
+# differ, 0/9 hangs, 2026-10-29); 0.8.1 re-checked: 322 public AVIF files give
+# the same pixels as 0.6.0, none hangs (2026-12-18).
+zenavif-parse = "0.7.1"
+rav1d-safe = "0.8.1"
+# AVIF encode: zenravif (rav1e fork), lossy and lossless, with ICC profiles.
+# No default features: `threading` brings rayon threads into a library that
+# runs one conversion per call, and `asm` needs nasm (the family builds with
+# no C toolchain). `imazen` carries `with_lossless`; `stop` the cancel token.
+zenravif = { version = "0.2.0", default-features = false, features = ["imazen", "stop"] }
+# The stop token zenravif takes.
+almost-enough = "0.4.5"
+# The pixel-buffer types zenravif takes.
 imgref = "1.12.0"
 rgb = "0.8.52"
 # Cancellation: the trait the codecs check (`Cancel` implements it).
@@ -67,30 +68,11 @@ enough = "0.4.5"
 # ICC profiles for AVIF images described by CICP (Display P3, BT.2020);
 # `image` already depends on it.
 moxcms = "0.8.1"
-# The pixel buffers zenjxl's decoder returns.
-zenpixels = "0.2.16"
 
 [dev-dependencies]
 # The calibration tool (examples/calibrate.rs) only; never shipped.
 butteraugli = "0.9.3"
-# AVIF encode for the AVIF decoder's tests only: lossless AVIF and the
-# encoder options those tests need, which ravif lacks. zenravif 0.1.3 on
-# crates.io writes visibly corrupt lossy AVIF on some real images (9/120
-# shelf images), its lossless mode is lossy, and its premultiplied alpha is
-# broken; main (0.2.0 on zenrav1e 0.2.0) fixes all three (0/120), but is on
-# git only, and crates.io refuses a crate with a git dependency. A
-# dev-dependency without a version is dropped from the published crate.
-# When 0.2.0 is on crates.io, it can replace ravif as the AVIF encoder, for
-# lossless AVIF and ICC profiles (Baris, 2026-12-13: keep following zen*).
-# No default features: `asm` needs nasm. `imazen` carries `with_lossless`.
-# Update the rev only deliberately.
-zenravif = { git = "https://github.com/imazen/cavif-rs", rev = "52bb0243a418989393c884ab0d1226c356cb2272", default-features = false, features = ["imazen"] }
 
-# zenravif main asks for zenavif-serialize 0.2.0, which is on git only. Only
-# the tests above need it; a [patch] is never published, and a crate that
-# depends on imagoverto does not need it.
-[patch.crates-io]
-zenavif-serialize = { git = "https://github.com/imazen/zenavif", rev = "94116d266299f347cfd10a75d440a5bc3b598d2c" }
 
 # family-web's measured WASM profile (wasm/BUILD-PROFILE.md): smaller and
 # faster than the default, for the browser build and the binaries alike. A

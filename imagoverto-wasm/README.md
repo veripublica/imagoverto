@@ -39,9 +39,6 @@ inspect(bytes); // { format, width, height, hasAlpha, bitDepth, jpegQuality, …
 - **Errors throw** an `ImagovertoError`: an `Error` whose `kind` names the
   reason (`Unrecognized`, `Animated`, `TransparencyNeedsBackground`,
   `InvalidOptions`, …).
-- **AVIF is written lossily only.** `format: "avif"` needs a `quality`
-  (without one it throws `InvalidOptions`), and the pixels are written in
-  sRGB: a source with another ICC profile is converted (`IMG-010`).
 - **Run it in a worker.** A large image takes seconds, and a conversion
   cannot be interrupted from inside; ending the worker stops it. A panic
   cannot be caught in WebAssembly either: it traps the instance. The demo

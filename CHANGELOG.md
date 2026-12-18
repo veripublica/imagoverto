@@ -7,6 +7,45 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.2.0] - 2026-12-18
+
+### Changed
+
+- **AVIF output moves to `zenravif` 0.2.0** (Imazen's fork of ravif, on
+  zenrav1e), from crates.io. On 60 photos and 60 drawings from a shelf of
+  e-books, at the same distance from the source, it writes 8–11% (photos)
+  and 23–33% (drawings) smaller files than ravif 0.13, wrote no broken
+  image, and is about twice as slow at the same speed setting.
+- **AVIF without `--quality` is lossless** (RGB planes, quantizer 0) instead
+  of refused, like WebP, JPEG XL and PNG. It is exact, and 1.6–5× the size
+  of lossless WebP.
+- **AVIF keeps the ICC profile.** The pixels are no longer converted to
+  sRGB, and `IMG-010` (`convert.converted_to_srgb`) is no longer emitted;
+  the code and `Finding::ConvertedToSrgb` stay, reserved.
+- **AVIF compression levels:** lossy `smaller` / `balanced` / `faster` are
+  zenravif speed 4 / 8 / 10 (was ravif 4 / 6 / 8); lossless 4 / 4 / 7.
+  The quality mapping is refitted on the WebP scale. At the same quality,
+  against 0.1.9: `balanced` is 9–14% (photos) and about 25% (drawings)
+  smaller and takes about 2.4–2.9 s per megapixel (was 1.5); `smaller` is
+  3–33% smaller and takes 15–20 s per megapixel (was 2); `faster` is
+  22–40% larger and about twice as quick.
+- Gray without alpha goes to AVIF as monochrome.
+- AVIF and JPEG XL encodes now stop when cancelled, as WebP's did.
+- **JPEG XL** goes straight to `jxl-encoder` 0.4.0 and `zenjxl-decoder`
+  0.4.0 (the `zenjxl` wrapper is gone). The quality mapping is refitted:
+  `balanced` is 6–13% (photos) and 6–9% (drawings) smaller than 0.1.9's at
+  the same quality. JPEG → JPEG XL recompression is about 13% smaller and
+  still returns the original JPEG byte for byte. A JPEG XL file with
+  extra channels that 0.1.9 refused now decodes.
+- **WebP** moves to `zenwebp` 0.5.0. `faster` (method 2) gets its own
+  quality mapping: it needed a quality 2–3 higher to match `balanced`, and
+  is now 7–8% larger than it at the same quality.
+- AVIF input: `zenavif-parse` 0.7.1 and `rav1d-safe` 0.8.1. On 322 public
+  AVIF files, 289 decode to the same pixels as with 0.1.9, the other 33 fail
+  with the same error, and none hangs.
+- `cargo audit` is clean: `paste` and `proc-macro-error2` left with ravif
+  and zenjxl.
+
 ## [0.1.9] - 2026-12-18
 
 ### Changed

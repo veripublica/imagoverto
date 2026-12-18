@@ -137,18 +137,43 @@ pub fn inspect(bytes: &[u8]) -> Result<Info, Error> {
             })
         }
         Format::Jxl => {
-            let p = zenjxl::probe(bytes).map_err(|e| malformed(e.to_string()))?;
+            use zenjxl_decoder::api::{ExtraChannel, JxlColorEncoding, JxlColorProfile};
+            // Header and ICC profile only, under tight limits: no frame is read.
+            let limits = zenjxl_decoder::JxlDecoderLimits::default()
+                .with_max_icc_size(1 << 20)
+                .with_max_memory_bytes(64 << 20)
+                .with_max_tree_size(1 << 16)
+                .with_max_patches(0)
+                .with_max_spline_points(0)
+                .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10);
+            let p = zenjxl_decoder::read_header_with(bytes, limits)
+                .map_err(|e| malformed(e.to_string()))?;
+            let i = &p.info;
+            let icc_profile = match &p.embedded_profile {
+                JxlColorProfile::Icc(_) => true,
+                other => other.try_as_icc().is_some(),
+            };
             Ok(Info {
                 format,
-                width: p.width,
-                height: p.height,
-                has_alpha: p.has_alpha,
-                gray: p.is_gray,
-                bit_depth: p.bit_depth.unwrap_or(8),
-                animated: p.has_animation,
-                icc_profile: p.icc_profile.is_some(),
+                width: u32::try_from(i.size.0).unwrap_or(u32::MAX),
+                height: u32::try_from(i.size.1).unwrap_or(u32::MAX),
+                has_alpha: i
+                    .extra_channels
+                    .iter()
+                    .any(|ec| ec.ec_type == ExtraChannel::Alpha),
+                gray: matches!(
+                    p.embedded_profile,
+                    JxlColorProfile::Simple(JxlColorEncoding::GrayscaleColorSpace { .. })
+                ),
+                bit_depth: u8::try_from(i.bit_depth.bits_per_sample()).unwrap_or(u8::MAX),
+                animated: i.animation.is_some(),
+                icc_profile,
                 // Modular lossy exists but is rare; VarDCT is always lossy.
-                lossless: if p.xyb_encoded { Some(false) } else { None },
+                lossless: if i.uses_original_profile {
+                    None
+                } else {
+                    Some(false)
+                },
                 jpeg_quality: None,
             })
         }
@@ -255,8 +280,8 @@ mod tests {
     #[test]
     fn jxl_header() {
         let img = testimg::gradient_rgb(21, 13);
-        let jxl = zenjxl::LossyConfig::new(1.0)
-            .encode(&img, 21, 13, zenjxl::PixelLayout::Rgb8)
+        let jxl = jxl_encoder::LossyConfig::new(1.0)
+            .encode(&img, 21, 13, jxl_encoder::PixelLayout::Rgb8)
             .unwrap();
         let i = inspect(&jxl).unwrap();
         assert_eq!((i.format, i.width, i.height), (Format::Jxl, 21, 13));

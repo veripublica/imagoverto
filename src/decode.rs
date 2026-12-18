@@ -249,71 +249,148 @@ fn lossy_webp_is_gray(bytes: &[u8]) -> bool {
 
 /// JPEG XL. The decoder applies the orientation itself.
 fn decode_jxl(bytes: &[u8]) -> Result<Pixels, Error> {
-    use zenpixels::{ChannelLayout, ChannelType};
-    let limits = zenjxl::JxlLimits {
-        max_pixels: Some(u64::from(MAX_DIMENSION) * u64::from(MAX_DIMENSION)),
-        max_memory_bytes: Some(MAX_DECODED_BYTES),
+    use zenjxl_decoder::api::{
+        ExtraChannel, JxlBitDepth, JxlCodestreamLevel, JxlColorProfile, JxlColorType,
+        JxlDataFormat, JxlDecoder, JxlDecoderLimits, JxlDecoderOptions, JxlOutputBuffer,
+        JxlPixelFormat, ProcessingResult,
     };
-    let out = zenjxl::decode(bytes, Some(&limits), &[]).map_err(|e| Error::Malformed {
+    let bad = |e: &dyn std::fmt::Display| Error::Malformed {
         format: Format::Jxl,
         reason: e.to_string(),
-    })?;
-    let pb = &out.pixels;
-    let desc = pb.descriptor();
-    let (w, h) = (pb.width(), pb.height());
-    let raw = pb.copy_to_contiguous_bytes();
-    let short = || Error::Internal {
+    };
+    let short = |what: &str| Error::Malformed {
+        format: Format::Jxl,
+        reason: format!("JXL: insufficient data for {what}"),
+    };
+    let max_pixels = u64::from(MAX_DIMENSION) * u64::from(MAX_DIMENSION);
+    // Level 10, as libjxl: the default Level 5 refuses 16-bit lossless
+    // (32-bit Modular buffers), which imagoverto itself writes.
+    let options = JxlDecoderOptions::default()
+        .with_dither_u8(false)
+        .with_limits(
+            JxlDecoderLimits::default()
+                .with_max_pixels(usize::try_from(max_pixels).unwrap_or(usize::MAX))
+                .with_max_codestream_level(JxlCodestreamLevel::Level10),
+        );
+    let mut input = bytes;
+    let mut dec = match JxlDecoder::new(options)
+        .process(&mut input)
+        .map_err(|e| bad(&e))?
+    {
+        ProcessingResult::Complete { result } => result,
+        ProcessingResult::NeedsMoreInput { .. } => return Err(short("header")),
+    };
+    let info = dec.basic_info().clone();
+    let (w, h) = info.size;
+    let has_alpha = info
+        .extra_channels
+        .iter()
+        .any(|ec| ec.ec_type == ExtraChannel::Alpha);
+    let profile = dec.embedded_color_profile().clone();
+    let gray = matches!(
+        profile,
+        JxlColorProfile::Simple(zenjxl_decoder::api::JxlColorEncoding::GrayscaleColorSpace { .. })
+    );
+    let icc = match &profile {
+        JxlColorProfile::Icc(icc) => Some(icc.clone()),
+        p => p.try_as_icc().map(std::borrow::Cow::into_owned),
+    };
+    let bps = info.bit_depth.bits_per_sample();
+    if matches!(info.bit_depth, JxlBitDepth::Float { .. }) || bps > 16 {
+        return Err(unsupported_layout(format!(
+            "F32 (float or {bps}-bit samples)"
+        )));
+    }
+    let wide = bps > 8;
+    let color_type = match (gray, has_alpha) {
+        (true, false) => JxlColorType::Grayscale,
+        (true, true) => JxlColorType::GrayscaleAlpha,
+        (false, false) => JxlColorType::Rgb,
+        (false, true) => JxlColorType::Rgba,
+    };
+    let channels = color_type.samples_per_pixel();
+    let sample = if wide { 2 } else { 1 };
+    let row = w * channels * sample;
+    let (w32, h32) = (
+        u32::try_from(w).unwrap_or(u32::MAX),
+        u32::try_from(h).unwrap_or(u32::MAX),
+    );
+    if !crate::limits::within(w32, h32, (channels * sample) as u64) {
+        return Err(Error::TooLarge {
+            width: w32,
+            height: h32,
+        });
+    }
+    let data_format = if wide {
+        JxlDataFormat::U16 {
+            endianness: zenjxl_decoder::api::Endianness::native(),
+            bit_depth: 16,
+        }
+    } else {
+        JxlDataFormat::U8 { bit_depth: 8 }
+    };
+    dec.set_pixel_format(JxlPixelFormat {
+        color_type,
+        color_data_format: Some(data_format),
+        extra_channel_format: vec![None; info.extra_channels.len()],
+    });
+    let dec = match dec.process(&mut input).map_err(|e| bad(&e))? {
+        ProcessingResult::Complete { result } => result,
+        ProcessingResult::NeedsMoreInput { .. } => return Err(short("frame")),
+    };
+    let mut buf = vec![0u8; row * h];
+    match dec
+        .process(&mut input, &mut [JxlOutputBuffer::new(&mut buf, h, row)])
+        .map_err(|e| bad(&e))?
+    {
+        ProcessingResult::Complete { .. } => {}
+        ProcessingResult::NeedsMoreInput { .. } => return Err(short("pixels")),
+    }
+    let (w, h) = (w as u32, h as u32);
+    let internal = || Error::Internal {
         format: Format::Jxl,
         reason: "the decoder returned a short buffer".into(),
     };
-    let img = match (desc.channel_type(), desc.layout()) {
-        (ChannelType::U8, layout) => match layout {
-            ChannelLayout::Gray => {
-                DynamicImage::ImageLuma8(image::GrayImage::from_raw(w, h, raw).ok_or_else(short)?)
-            }
-            ChannelLayout::GrayAlpha => DynamicImage::ImageLumaA8(
-                image::GrayAlphaImage::from_raw(w, h, raw).ok_or_else(short)?,
+    let img = if wide {
+        let px: Vec<u16> = buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_ne_bytes(c))
+            .collect();
+        match color_type {
+            JxlColorType::Grayscale => DynamicImage::ImageLuma16(
+                image::ImageBuffer::from_raw(w, h, px).ok_or_else(internal)?,
             ),
-            ChannelLayout::Rgb => {
-                DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, raw).ok_or_else(short)?)
-            }
-            ChannelLayout::Rgba => {
-                DynamicImage::ImageRgba8(image::RgbaImage::from_raw(w, h, raw).ok_or_else(short)?)
-            }
-            other => return Err(unsupported_layout(format!("{other:?}"))),
-        },
-        (ChannelType::U16, layout) => {
-            let px: Vec<u16> = raw
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&c| u16::from_ne_bytes(c))
-                .collect();
-            match layout {
-                ChannelLayout::Gray => DynamicImage::ImageLuma16(
-                    image::ImageBuffer::from_raw(w, h, px).ok_or_else(short)?,
-                ),
-                ChannelLayout::GrayAlpha => DynamicImage::ImageLumaA16(
-                    image::ImageBuffer::from_raw(w, h, px).ok_or_else(short)?,
-                ),
-                ChannelLayout::Rgb => DynamicImage::ImageRgb16(
-                    image::ImageBuffer::from_raw(w, h, px).ok_or_else(short)?,
-                ),
-                ChannelLayout::Rgba => DynamicImage::ImageRgba16(
-                    image::ImageBuffer::from_raw(w, h, px).ok_or_else(short)?,
-                ),
-                other => return Err(unsupported_layout(format!("{other:?}"))),
-            }
+            JxlColorType::GrayscaleAlpha => DynamicImage::ImageLumaA16(
+                image::ImageBuffer::from_raw(w, h, px).ok_or_else(internal)?,
+            ),
+            JxlColorType::Rgb => DynamicImage::ImageRgb16(
+                image::ImageBuffer::from_raw(w, h, px).ok_or_else(internal)?,
+            ),
+            _ => DynamicImage::ImageRgba16(
+                image::ImageBuffer::from_raw(w, h, px).ok_or_else(internal)?,
+            ),
         }
-        (t, l) => return Err(unsupported_layout(format!("{t:?} {l:?}"))),
+    } else {
+        match color_type {
+            JxlColorType::Grayscale => DynamicImage::ImageLuma8(
+                image::GrayImage::from_raw(w, h, buf).ok_or_else(internal)?,
+            ),
+            JxlColorType::GrayscaleAlpha => DynamicImage::ImageLumaA8(
+                image::GrayAlphaImage::from_raw(w, h, buf).ok_or_else(internal)?,
+            ),
+            JxlColorType::Rgb => {
+                DynamicImage::ImageRgb8(image::RgbImage::from_raw(w, h, buf).ok_or_else(internal)?)
+            }
+            _ => DynamicImage::ImageRgba8(
+                image::RgbaImage::from_raw(w, h, buf).ok_or_else(internal)?,
+            ),
+        }
     };
     // The decoder may hand a gray image back as RGB; the header says it is gray.
-    let img = if out.info.is_gray {
-        collapse_exact_gray(img)
-    } else {
-        img
-    };
-    Ok((img, out.info.icc_profile.clone(), false))
+    let img = if gray { collapse_exact_gray(img) } else { img };
+    Ok((img, icc, false))
 }
 
 fn unsupported_layout(what: String) -> Error {
@@ -493,8 +570,8 @@ mod tests {
     #[test]
     fn jxl_lossless_round_trips_exactly() {
         let rgb = testimg::gradient_rgb(27, 11);
-        let jxl = zenjxl::LosslessConfig::new()
-            .encode(&rgb, 27, 11, zenjxl::PixelLayout::Rgb8)
+        let jxl = jxl_encoder::LosslessConfig::new()
+            .encode(&rgb, 27, 11, jxl_encoder::PixelLayout::Rgb8)
             .unwrap();
         assert_eq!(decode(&jxl).unwrap().image, DynamicImage::ImageRgb8(rgb));
     }
