@@ -7,6 +7,14 @@ imagoverto is pre-1.0, so breaking changes land as minor-version bumps
 (`0.x.0`), per [Cargo's SemVer compatibility
 rules](https://doc.rust-lang.org/cargo/reference/semver.html).
 
+## [0.2.2] - 2026-12-20
+
+### Changed
+
+- Dependency round 2026-12-20, lock-only: no manifest changed, and no
+  dependency moved past the round's targets: `cc` 1.15.0, `generator` 0.8.17
+  and `smallvec` 1.16.7. No library or CLI behaviour changed.
+
 ## [0.2.1] - 2026-12-18
 
 ### Added
